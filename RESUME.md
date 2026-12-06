@@ -18,9 +18,9 @@
 - [x] **3. Deploy Cloudflare Worker `fast-ticket-backend`** — รองรับ `REPAIR_HISTORY`, `getRepairHistory` และยอดรายสาขา `branches`
 - [x] **4. อัปโหลด `DEMO/` (9 ไฟล์) ขึ้น `fast-ticket-app`** — หน้าตาใหม่ทั้ง 3 หน้า, ประตูเข้า Admin, LIFF App ตัวเดียว, PDF.js, เมนู `history`, ปุ่มล้างตั๋ว (Admin) และแผนที่ Dashboard 7 จังหวัด 77 อำเภอ + ซูมดูรายสาขา
 - [x] **5. ตั้งค่า LIFF (`MY_LIFF_ID` = `2010392375-KFCzC8ai`)** — Endpoint URL เป็น `https://fast-ticket-app.darkness7256.workers.dev/` และเปิด scope `openid` + `profile` แล้ว
+- [x] **6. ตั้งค่า `SESSION_SECRET` ใน Cloudflare Worker (`fast-ticket-backend`)** — เปิดใช้งานบัตรผ่านระบบ 8 ชม. (`createSession`) แล้ว
 
 ## ⚠️ ค้างตั้งค่า / ความปลอดภัย
-- [ ] **ตั้งค่า `SESSION_SECRET` ใน Cloudflare Worker** (`cd worker` → `npx wrangler secret put SESSION_SECRET`) เพื่อเปิดใช้งานบัตรผ่านระบบ 8 ชม. (ระหว่างที่ยังไม่ตั้ง ระบบจะใช้ LINE ID Token 1 ชม. ตามปกติ)
 - [ ] **เปลี่ยนรหัสผ่าน DB Supabase** + ย้ายออกจาก `Code.gs` ไป Script Properties + อัปเดต Hyperdrive (`npx wrangler hyperdrive update <id> --origin-password="..."`)
 
 ## ✅ deploy แล้ว (งาน 2026-11-02 ถึง 11-03)
