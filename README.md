@@ -42,7 +42,7 @@ IT-Support-Web-Application-System/
 │   ├── common.js         helper กลาง: เรียก backend, login ใหม่อัตโนมัติ, ไอคอน, toast/dialog, skeleton
 │   ├── theme.js          สีหลักของระบบ (brand) — เปลี่ยนสีองค์กรที่นี่ที่เดียว
 │   ├── config.js         LIFF ID ทั้ง 3 หน้า · GAS_API_URL
-│   ├── map-data.js       พิกัด SVG แผนที่ 7 จังหวัด
+│   ├── map-data.js       พิกัด SVG แผนที่ 7 จังหวัด + 77 อำเภอ (OpenGISData-Thailand)
 │   └── richmenu.png      รูป Rich Menu (2500x1686)
 │
 ├── gas/             → Google Apps Script (ก๊อปวางในตัว editor ทีละไฟล์)
@@ -66,7 +66,8 @@ IT-Support-Web-Application-System/
 │   │                                 SECTION→DEPARTMENT + ยกเลิกงาน (Deleted_At)
 │   ├── 2026-10-10-org-hierarchy.sql  ภาค 9 เป็นแม่ของพื้นที่ · ชื่อสาขาเต็ม · ตัวเลือกสำนักงานพื้นที่
 │   │                                 (ไฟล์ข้างบนรันไปแล้ว · ไฟล์ก่อน 10-09 ใช้ชื่อตารางเดิม ห้ามรันซ้ำ)
-│   └── 2026-11-02-ticket-phone.sql   TICKET.Contact_Phone (เบอร์ภายในตอนแจ้ง) — รันก่อน deploy GAS รุ่นนี้
+│   ├── 2026-11-02-ticket-phone.sql   TICKET.Contact_Phone (เบอร์ภายในตอนแจ้ง) — รันก่อน deploy GAS รุ่นนี้
+│   └── 2026-12-07-rename-repair-history.sql  เปลี่ยนชื่อ KNOWLEDGE_BASE (KB_ID) → REPAIR_HISTORY (History_ID)
 │
 ├── docs/            → เอกสารระบบ (ไม่ได้ deploy)
 │   ├── FAST_TICKET_CRUD_Modules.docx        CRUD / ACL / ฐานข้อมูล
@@ -89,8 +90,8 @@ IT-Support-Web-Application-System/
 ## วิธี deploy
 
 **deploy แยกกันคนละที่** — แก้ฝั่งไหนก็ deploy เฉพาะฝั่งนั้น
-ถ้าแก้หลายฝั่งพร้อมกัน ลำดับคือ **SQL → GAS → Cloudflare**
-(GAS ที่อ้างคอลัมน์ใหม่จะ error ทันทีถ้ายังไม่ได้รัน SQL)
+ถ้าแก้หลายฝั่งพร้อมกัน ลำดับคือ **SQL → GAS → Worker → Cloudflare (DEMO/)**
+(GAS/Worker ที่อ้างตารางหรือคอลัมน์ใหม่จะ error ทันทีถ้ายังไม่ได้รัน SQL)
 
 ### 1. ฐานข้อมูล → Supabase
 

@@ -29,7 +29,7 @@ LINE app → LIFF (DEMO/*.html บน Cloudflare Worker)
 
 **ทางใหม่ (2026-11-02): Cloudflare Worker `worker/`** — พอร์ต Router/UseCases/Repositories/Entities เป็น JS module
 ต่อ DB ผ่าน Hyperdrive · เปิดใช้เมื่อตั้ง `WORKER_API_URL` ใน `DEMO/config.js` (ว่าง = GAS ทั้งหมดเหมือนเดิม)
-- คำสั่งที่สร้าง PDF และอัปโหลด/ลบไฟล์ขึ้น Supabase Storage (`generateDocument` / `createTicket` / `deleteTempPdf`) ไป GAS เสมอ (`FT_GAS_ONLY` ใน `common.js`)
+- คำสั่งที่สร้าง PDF, อัปโหลด/ลบไฟล์ขึ้น Supabase Storage และล้างตั๋วทั้งระบบ (`generateDocument` / `createTicket` / `deleteTempPdf` / `purgeAllTickets`) ไป GAS เสมอ (`FT_GAS_ONLY` ใน `common.js`) · ปุ่มในหน้า Admin → ตั้งค่า เปิดเฉพาะ `Admin` และต้องพิมพ์คำยืนยัน `ล้างตั๋วทั้งหมด` (หรือรัน `resetAllTicketsManual()` จากหน้า editor GAS)
 - **ลอจิก/SQL มีสองชุด** (`gas/*.gs` กับ `worker/src/*.js`) — แก้ฝั่งหนึ่งต้องแก้อีกฝั่ง แล้วรัน `tests/` ทั้งสองแบบ
   (`/tests/` = GAS · `/tests/?target=worker` = Worker) · ACL อยู่ทั้ง `gas/ApiRouter.gs` และ `worker/src/api.js`
 - Worker ไม่มีแคชผลอ่าน และอ่าน role จาก DB ทุกคำขอ · Hyperdrive ต้องสร้างแบบ `--caching-disabled`
@@ -92,7 +92,7 @@ DB อยู่โตเกียว (`ap-northeast-1` pooler :6543) แต่ G
 - หน้าเว็บ: โชว์ข้อมูลที่จำในเครื่องก่อนแล้วอัปเดตทีหลัง (`ft_my_tickets_v2`, `ft_board_v3`, `ft_dash_v1` ผูก LINE userId) ·
   `<link rel="preconnect">` ไป GAS ทุกหน้า
 - **รายการในคอนโซล admin แบ่งหน้าที่ DB (2026-10-12)** — บอร์ด (`getBoard` แบ่งหน้าแยกแต่ละคอลัมน์ แต่ตอบครบ 3 คอลัมน์
-  ใน query เดียวด้วย `ROW_NUMBER() OVER (PARTITION BY Status)`), ผู้ใช้ (`getUsers`), ประวัติ (`getKnowledgeBase`) ทีละ 20
+  ใน query เดียวด้วย `ROW_NUMBER() OVER (PARTITION BY Status)`), ผู้ใช้ (`getUsers`), ประวัติ (`getRepairHistory`) ทีละ 20
   · กรอง/ค้นหา/เรียงทำใน SQL ทั้งหมด (ค้นด้วย `ILIKE` ผ่าน `likePattern_` ที่ escape `% _ \`) · ขอหน้าเกินหน้าสุดท้าย =
   ได้หน้าสุดท้าย (`clampPage_`) · แดชบอร์ดสรุปใน SQL query เดียว (`readDashboard_` ประกอบ JSON ใน Postgres)
   **ห้ามกลับไปโหลดทั้งตารางมาคำนวณที่หน้าเว็บ** — นั่นคือเหตุผลที่แยกเป็นหลาย action
@@ -194,14 +194,15 @@ DB อยู่โตเกียว (`ap-northeast-1` pooler :6543) แต่ G
 | กลุ่ม | actions |
 |---|---|
 | `'*'` | `generateDocument`, `createTicket`, `deleteTempPdf`, `getMyTickets`, `getMasterData` |
-| `IT` + `Admin` | `getBoard`, `getDashboard`, `acceptTicket`, `updateTicketStatus`, `getKnowledgeBase`, `addKnowledgeArticle`, `updateKnowledgeArticle`, `deleteKnowledgeArticle`, `getMyProfile` |
-| `Admin` | `deleteTicket`, `getUsers`, `updateUserRole`, `addMasterItem`, `updateMasterItem`, `deleteMasterItem` |
+| `IT` + `Admin` | `getBoard`, `getDashboard`, `acceptTicket`, `updateTicketStatus`, `getRepairHistory`, `addRepairHistory`, `updateRepairHistory`, `deleteRepairHistory`, `getMyProfile` |
+| `Admin` | `deleteTicket`, `getUsers`, `updateUserRole`, `addMasterItem`, `updateMasterItem`, `deleteMasterItem`, `purgeAllTickets` |
 
 - `deleteTempPdf` เปิดให้ทุกคน จึงลบได้เฉพาะไฟล์ในโฟลเดอร์ PDF ของระบบ **ที่ยังไม่มีตั๋วใบไหนอ้างถึง**
   (กันใช้ลบบันทึกข้อความฉบับจริงของคนอื่น)
 - `deleteTicket` = **ยกเลิกงาน (soft delete)** ตั้ง `Deleted_At`/`Deleted_By` — แถวและ PDF ยังอยู่
   งานที่ยกเลิกหายจากบอร์ด/แดชบอร์ด/ยอดในหน้าผู้ใช้ แต่หน้าประวัติของผู้แจ้งยังเห็นเป็น "ยกเลิกแล้ว"
   · รับงาน/เปลี่ยนสถานะ/เพิ่มวิธีแก้ ใช้กับงานที่ยกเลิกไม่ได้ (`"Deleted_At" IS NULL` ทุก UPDATE)
+- `purgeAllTickets` = **ล้างข้อมูลตั๋วทั้งหมด (Admin เท่านั้น + พิมพ์คำยืนยัน)** — ลบ `REPAIR_HISTORY` และ `TICKET` ทั้งหมดใน transaction แล้วรีเซ็ต sequence กลับเป็น 1 (`TK-1`) + `bumpReserveEpoch_()` ล้างเลขจองที่ค้างในแคช จากนั้นลบไฟล์ทั้งหมดใน Supabase Storage (`pdfs/` + `images/`) และย้ายไฟล์ในโฟลเดอร์ Google Drive เดิม (`LEGACY_DRIVE_FOLDER_ID`) + ลิงก์ Drive ที่ค้างใน `TICKET` ลงถังขยะ · คง `USER` และข้อมูลหลักไว้ทั้งหมด (รันตรงใน GAS ได้ผ่าน `resetAllTicketsManual()`)
 
 **ข้อมูลหลัก (Master Data)** — เปลี่ยนชื่อตารางให้ตรงความหมายแล้วเมื่อ 2026-10-09:
 `EXCISE_OFFICE` = พื้นที่ (ภาค 9 + 7 จังหวัด) → `TICKET.Office_ID` · `BRANCH` = สาขา (มี `Office_ID`) → `TICKET.Branch_ID`, `USER.Branch_ID` ·
@@ -264,8 +265,8 @@ DB อยู่โตเกียว (`ap-northeast-1` pooler :6543) แต่ G
   deploy GAS ที่อ้างคอลัมน์ใหม่
 - `NOT NULL` แล้ว: `TICKET.Status/Created_Date/Category_ID`, `USER.Role` · RLS เปิดทุกตาราง ไม่มี policy
   (บล็อก REST API ของ Supabase · GAS ต่อด้วยเจ้าของตารางจึงไม่โดน)
-- `KNOWLEDGE_BASE.Created_By` → FK ไป `USER.LINE_User_ID`
-  (คนที่ยังไม่มีแถวใน `USER` เขียนบทความไม่ได้)
+- `REPAIR_HISTORY.Created_By` → FK ไป `USER.LINE_User_ID`
+  (คนที่ยังไม่มีแถวใน `USER` บันทึกประวัติการซ่อมไม่ได้) · เปลี่ยนชื่อจาก `KNOWLEDGE_BASE` (`KB_ID` → `History_ID`) เมื่อ `2026-12-07` (`sql/2026-12-07-rename-repair-history.sql`)
 - `TICKET.Status`: `1` = รอรับเรื่อง (Open) · `2` = กำลังดำเนินการ · `3` = เสร็จสิ้น
   ค่านี้ผูกกับ `TICKET_STATUS` ใน `Entities.gs` และคอลัมน์บอร์ดใน `admin.js`
 - ไฟล์ `sql/` ก่อน `2026-10-09-rename-org-tables.sql` ใช้ชื่อตารางเดิม (`DEPARTMENT`, `Dept_ID`) —
@@ -350,6 +351,7 @@ SVG `preserveAspectRatio` แบบ meet จะย่อ **ทั้งภาพ
 | ปุ่มเลือกหมวดหมู่ (`#categoryQuickGrid`) | ปุ่ม 1-tap ใน `index.html` สร้างจาก option ของ `<select id="category">` (ซ่อนแบบ `sr-only` แต่ยังเป็นแหล่งความจริงเดียว) — `renderCategoryQuickGrid()` เรียกหลัง `applyMasterData`, `syncCategoryTiles()` เรียกหลัง `restoreDraft`/`form.reset()`/เปลี่ยนค่า · ห้ามเอา `<select>` ออก — `form.reset()`, ร่างที่จำไว้ และ payload พึ่งมัน |
 | แถบเมนูล่างมือถือของ admin | `#tabBar` เป็น `flex` + ปุ่ม `flex-1` (ไม่ใช่ `grid-cols-N`) — IT ที่ถูกซ่อนเมนูผู้ใช้จึงไม่เหลือช่องว่าง · เพิ่มเมนูใหม่ต้องใส่ทั้ง sidebar และ `#tabBar` เหมือนเดิม |
 | board column `md:max-w-none` | ถ้าไม่ปลด `max-w` ที่ `md` มันจะทับ `md:w-[320px]` ทำให้เดสก์ท็อปเลื่อนแนวนอนโดยไม่จำเป็น |
+| แผนที่ Dashboard 7 จังหวัด 77 อำเภอ (2026-12-07) | `DEMO/map-data.js` เก็บทั้ง `PROVINCES` (7) และ `DISTRICTS` (77) จาก OpenGISData-Thailand (ใช้ Topological Arc Splitting กันขอบซ้อน) · `readDashboard_`/`readDashboard` เพิ่มยอดรายสาขา `branches` (`READ_CACHE_PREFIX = 'rd6_'`, `DASH_CACHE_KEY = 'ft_dash_v2'`) · คลิกจังหวัดเพื่อซูมดูรายอำเภอและรายสาขา |
 
 **กับดัก:** ใน `index.html` มีจุดที่ JS เขียนทับ `btn.className` ทั้งก้อน — string ในนั้น
 ต้องตรงกับ class ตั้งต้นใน HTML ไม่งั้นปุ่มจะเปลี่ยนขนาดตอนกด

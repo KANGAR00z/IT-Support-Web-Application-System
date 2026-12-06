@@ -1,6 +1,6 @@
 # FAST TICKET — สถานะปัจจุบัน / งานค้าง
 
-> อัปเดตล่าสุด: 2026-12-06
+> อัปเดตล่าสุด: 2026-12-07
 > ไฟล์นี้ sync ข้ามเครื่องผ่าน git — รัน `git pull` ก่อนเริ่มทุกครั้ง
 
 ## วิธีทำงานข้ามเครื่อง (PC ↔ laptop) — สำคัญ
@@ -12,27 +12,34 @@
 
 ---
 
-## ⚠️ ค้าง deploy (งาน 2026-12-06 — ทำในเครื่องแล้ว ยังไม่ได้ขึ้นของจริง)
-- [ ] **ลากโฟลเดอร์ `DEMO/` (9 ไฟล์) อัปขึ้น `fast-ticket-app`** — หน้าตาใหม่ทั้ง 3 หน้า + ประตูเข้า Admin + LIFF App ตัวเดียว + ดูตัวอย่าง PDF ผ่าน PDF.js
-- [ ] **คัดลอก `gas/*.gs` (ยกเว้น `Code.gs`) + Deploy → New version** — ย้ายที่เก็บ PDF/รูปจาก Google Drive ไป Supabase Storage
-      (ต้องตั้ง Script Properties: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` · bucket `fast-ticket-files` แบบ Public)
-- [ ] **`cd worker` → `npm install` → `npx wrangler secret put SESSION_SECRET` → `npx wrangler deploy`** — เปิดบัตรผ่านระบบ 8 ชม. (`createSession`)
-- [ ] ตั้ง Endpoint URL ของ `MY_LIFF_ID` (`2010392375-KFCzC8ai`) เป็น `https://fast-ticket-app.darkness7256.workers.dev/` และเปิด scope `openid` + `profile`
+## ✅ deploy แล้ว (2026-12-07)
+- [x] **1. รัน SQL `sql/2026-12-07-rename-repair-history.sql` บน Supabase** — เปลี่ยนชื่อตาราง `KNOWLEDGE_BASE` (`KB_ID`) → `REPAIR_HISTORY` (`History_ID`) แล้ว
+- [x] **2. อัปเดตและ Deploy `gas/*.gs`** — รองรับ `REPAIR_HISTORY`, เก็บ PDF/รูปใน Supabase Storage, ฟังก์ชันล้างตั๋วทั้งหมด (`purgeAllTickets` / `resetAllTicketsManual`) และยอดรายสาขา `branches` ในแดชบอร์ด (`READ_CACHE_PREFIX = 'rd6_'`)
+- [x] **3. Deploy Cloudflare Worker `fast-ticket-backend`** — รองรับ `REPAIR_HISTORY`, `getRepairHistory` และยอดรายสาขา `branches`
+- [x] **4. อัปโหลด `DEMO/` (9 ไฟล์) ขึ้น `fast-ticket-app`** — หน้าตาใหม่ทั้ง 3 หน้า, ประตูเข้า Admin, LIFF App ตัวเดียว, PDF.js, เมนู `history`, ปุ่มล้างตั๋ว (Admin) และแผนที่ Dashboard 7 จังหวัด 77 อำเภอ + ซูมดูรายสาขา
+- [x] **5. ตั้งค่า LIFF (`MY_LIFF_ID` = `2010392375-KFCzC8ai`)** — Endpoint URL เป็น `https://fast-ticket-app.darkness7256.workers.dev/` และเปิด scope `openid` + `profile` แล้ว
+
+## ⚠️ ค้างตั้งค่า / ความปลอดภัย
+- [ ] **ตั้งค่า `SESSION_SECRET` ใน Cloudflare Worker** (`cd worker` → `npx wrangler secret put SESSION_SECRET`) เพื่อเปิดใช้งานบัตรผ่านระบบ 8 ชม. (ระหว่างที่ยังไม่ตั้ง ระบบจะใช้ LINE ID Token 1 ชม. ตามปกติ)
+- [ ] **เปลี่ยนรหัสผ่าน DB Supabase** + ย้ายออกจาก `Code.gs` ไป Script Properties + อัปเดต Hyperdrive (`npx wrangler hyperdrive update <id> --origin-password="..."`)
 
 ## ✅ deploy แล้ว (งาน 2026-11-02 ถึง 11-03)
 - [x] Deploy ครบถึง 2026-11-10: SQL `2026-11-02-ticket-phone.sql` · GAS (รวม `Template.html` ใบแจ้งซ่อม A4) · Worker `fast-ticket-backend` · `DEMO` ตรงกับ repo · ลบ Worker เก่า `fast-ticket-api` แล้ว
 - [ ] ทดสอบจริงในแอป LINE: แจ้งซ่อมพร้อมรูป 1 ใบ → PDF ต้องมีรูปขวากล่องอาการ และเป็นหน้าเดียว
 
-## สถานะ: ใช้งานได้ครบ (2026-12-06)
+## สถานะ: ใช้งานได้ครบ (2026-12-07)
 
-**งานล่าสุด (2026-12-06)**
+**งานล่าสุด (2026-12-06 ถึง 12-07)**
+- **แผนที่ Dashboard 7 จังหวัด + 77 อำเภอ + ซูมดูรายสาขา (`OpenGISData-Thailand`)** — แปลงขอบเขตจริง 7 จังหวัด 77 อำเภอด้วย `Topological Arc Splitting` (`DEMO/map-data.js`) แยกชั้นเส้นขอบจังหวัด-อำเภอ ปุ่มเปิด/ปิดเส้นอำเภอ คลิกซูมเข้าจังหวัดเพื่อดูชื่ออำเภอ พร้อมยอดแยกตามสาขาจาก `branches` ใน `getDashboard` (`gas` + `worker`)
+- **เปลี่ยนชื่อตาราง `KNOWLEDGE_BASE` → `REPAIR_HISTORY` (`History_ID`) ทั้งระบบ** (`sql/2026-12-07-rename-repair-history.sql`) + เปลี่ยนคำสั่ง API เป็น `getRepairHistory` / `addRepairHistory` / `updateRepairHistory` / `deleteRepairHistory`
+- **ฟังก์ชันล้างตั๋วทั้งหมด (DB + Supabase Storage + Google Drive)** — เพิ่มปุ่มใน Admin → ตั้งค่า (เฉพาะ Admin + พิมพ์คำยืนยัน) และ `resetAllTicketsManual()` ใน Apps Script · ลบ `REPAIR_HISTORY` + `TICKET` รีเซ็ตเลขเริ่ม `TK-1` ใหม่ (คง `USER` และข้อมูลหลักไว้) + ล้าง `pdfs/`/`images/` ใน Supabase Storage + ย้ายไฟล์ในโฟลเดอร์ Drive เก่าลงถังขยะ
 - **ออกแบบ UX/UI ใหม่ทั้ง 3 หน้า** — ระบบออกแบบกลางใน `theme.js` (กฎ 60-30-10 · `.ft-card` · `.ft-input` · focus-visible · reduced-motion) ·
   ฟอนต์ IBM Plex Sans Thai ทุกหน้า · ฟอร์มแจ้งซ่อมแบ่ง 2 การ์ด + **ปุ่มเลือกหมวดหมู่แตะครั้งเดียว** · หน้าประวัติมีจุดสี+ไอคอนบอกสถานะ ·
   แถบเมนูล่างของ admin เป็น flex (IT ไม่มีช่องว่าง) · แก้ตัวอักษรจางที่ไม่ผ่านเกณฑ์อ่านชัด
 - **ประตูเข้า Admin** (`#adminAuthGate`) — ไม่เห็นคอนโซลจนยืนยันสิทธิ์ IT/Admin · บัญชีทั่วไปเห็นหน้า "ไม่มีสิทธิ์" พร้อม LINE User ID ให้คัดลอก
 - **LIFF App ตัวเดียว** (`MY_LIFF_ID`) ใช้ทั้ง 3 หน้า + บัตรผ่านระบบ 8 ชม. (Worker เซ็น HMAC-SHA256 · อ่านบทบาทสดจาก DB ทุกคำขอ) + ปุ่มออกจากระบบ
 - **ย้ายไฟล์ PDF/รูปแนบ จาก Google Drive → Supabase Storage** (ตั๋วเก่ายังเปิดจาก Drive ได้) · ดูตัวอย่าง PDF ด้วย PDF.js ทุกอุปกรณ์
-- ทดสอบ: GAS `115/115` · Worker `104/104` (PGlite ใน `tests/`)
+- ทดสอบ: GAS `124/124` · Worker `105/105` (PGlite ใน `tests/`)
 
 **ผู้ใช้ทั่วไป (LINE)**
 - แจ้งซ่อม → สร้างใบแจ้งซ่อม PDF (A4 หน้าเดียว: โลโก้กรมสรรพสามิต, เลข TK + QR ติดตาม, รูปอาการเสีย,
@@ -42,7 +49,7 @@
 - ดูประวัติ: งานค้างขึ้นก่อน · แถบขั้นตอน · กรองตามสถานะ · ปุ่มแจ้งซ่อมใหม่
 
 **เจ้าหน้าที่ IT / Admin**
-- แดชบอร์ด (KPI, SLA, กราฟแนวโน้ม, แผนที่ 7 จังหวัด, ตั๋วค้าง)
+- แดชบอร์ด (KPI, SLA, กราฟแนวโน้ม, แผนที่ 7 จังหวัด 77 อำเภอ + ซูมดูรายสาขา, ตั๋วค้าง)
 - ตารางงาน Kanban: รับงาน / ปิดงานพร้อมบันทึกวิธีแก้ / เปิดใหม่ · การ์ดแสดงสาขาและส่วนที่แจ้ง
   · Admin ยกเลิกงานได้ (soft delete — ข้อมูลและ PDF ยังอยู่)
   · กดการ์ด = แผงรายละเอียด (รูป, เบอร์โทรผู้แจ้ง, ลำดับเวลา, เอกสาร) · มือถือแสดงทีละคอลัมน์ผ่านแท็บสถานะ
@@ -58,7 +65,7 @@
 - Backend: แยกเป็น 5 ไฟล์ตาม Clean Architecture (Router / UseCases / Repositories / Infrastructure / Entities)
 - **Backend ทางใหม่ (2026-11-02):** Cloudflare Worker `fast-ticket-backend` (`worker/`) ต่อ DB ผ่าน Hyperdrive —
   คำสั่งอ่าน/เขียน DB ทั้งหมด · GAS เหลือ สร้าง PDF / แจ้งซ่อม (รูปลง Supabase Storage) / ลบ PDF ร่าง ·
-  ถอยกลับ = `WORKER_API_URL = ""` ใน `DEMO/config.js` · ทดสอบ `tests/` (GAS 115) + `tests/?target=worker` (104)
+  ถอยกลับ = `WORKER_API_URL = ""` ใน `DEMO/config.js` · ทดสอบ `tests/` (GAS 124) + `tests/?target=worker` (105)
 
 - ผังหน่วยงาน: ภาค 9 → พื้นที่ → สาขา (dropdown เรียงตามผัง ชื่อสาขาย่อ · เลือกตัวสำนักงานพื้นที่ได้ทุกจังหวัด)
 - ความเร็ว: connection เดียว/request · แคชผลอ่านใน CacheService · หน้าประวัติโชว์ข้อมูลที่จำไว้ก่อน · timeout + ลองซ้ำ
