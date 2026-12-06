@@ -2,10 +2,10 @@
    FAST TICKET · Entities.gs — ชั้นในสุด: ค่าคงที่ของระบบ + ฟังก์ชันตรวจค่าแบบ pure
    -----------------------------------------------------------------------------
    ไฟล์ backend ทั้งหมด (เรียงจากชั้นในไปชั้นนอก):
-     Entities.gs        ค่าคงที่ + กฎตรวจค่า (ไม่แตะ DB/Drive/HTTP)
+     Entities.gs        ค่าคงที่ + กฎตรวจค่า (ไม่แตะ DB/Storage/HTTP)
      UseCases.gs        ลอจิกของแต่ละ action — ตรวจ input, เรียก repository, จัดรูปคำตอบ
      Repositories.gs    SQL ทั้งหมด (PreparedStatement) + แปลงแถวเป็น object
-     Infrastructure.gs  เปิด/ปิด connection, transaction, Drive/PDF
+     Infrastructure.gs  เปิด/ปิด connection, transaction, Supabase Storage/PDF
      ApiRouter.gs       doPost -> ตรวจ token + ACL -> ส่งต่อ use case
      Code.gs            🔒 DB_CONFIG + getDbConnection() เท่านั้น (gitignore — ห้าม commit)
 
@@ -19,11 +19,11 @@
 // ชื่อ "branch" เปลี่ยนความหมายจาก พื้นที่ -> สาขา จึงต้องแยกหน้าเว็บรุ่นเก่าที่ยังค้างในเครื่องออกให้ได้
 const API_VERSION = 2;
 
-// โฟลเดอร์เก็บ PDF + รูปอาการเสียใน Drive (ไม่ใช่ secret)
-const FOLDER_ID = '1wQSNqJ0QHgm9hKaVf4sm0_fIXprEpSsc';
+// ชื่อถังเก็บไฟล์ (Bucket) ใน Supabase Storage สำหรับเก็บใบแจ้งซ่อม PDF และรูปอาการเสีย
+const STORAGE_BUCKET = 'fast-ticket-files';
 
 // รูปอาการเสียที่แนบมากับการแจ้งซ่อม — หน้าเว็บย่อเป็น JPEG ด้านยาว ≤1600px ก่อนส่ง (~0.2-0.6MB)
-// เพดานนี้กันคนยิง API ตรงด้วยไฟล์ใหญ่ · ชนิดไฟล์ -> นามสกุลที่ใช้ตั้งชื่อไฟล์ใน Drive
+// เพดานนี้กันคนยิง API ตรงด้วยไฟล์ใหญ่ · ชนิดไฟล์ -> นามสกุลที่ใช้ตั้งชื่อไฟล์ใน Supabase Storage
 const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
 const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 
@@ -100,8 +100,13 @@ function fail_(message, code) {
   return code ? { status: 'error', code: code, message: message } : { status: 'error', message: message };
 }
 
-// รหัสไฟล์ Drive ในลิงก์ (ยาว 25 ตัวขึ้นไป) — '' ถ้าไม่พบ
-function driveFileId_(url) {
-  const m = String(url || '').match(/[-\w]{25,}/);
-  return m ? m[0] : '';
+// ดึงตำแหน่งไฟล์ในถังเก็บของระบบ (เช่น "pdfs/memo_TK-12_xxx.pdf") จากลิงก์ของ Supabase Storage
+// คืน '' ถ้าไม่ใช่ลิงก์ในถัง fast-ticket-files หรือมีอักขระแปลกปลอม (ป้องกันการอ้างอิงข้ามโฟลเดอร์ด้วย ..)
+function storageObjectPath_(url) {
+  const marker = '/storage/v1/object/public/' + STORAGE_BUCKET + '/';
+  const cleanUrl = String(url || '').split('?')[0];
+  const idx = cleanUrl.indexOf(marker);
+  if (idx < 0) return '';
+  const path = cleanUrl.slice(idx + marker.length);
+  return /^(pdfs|images)\/[A-Za-z0-9._-]+$/.test(path) ? path : '';
 }

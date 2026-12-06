@@ -4,15 +4,15 @@
 
 ```
 หน้าเว็บ (LIFF) ──► Worker (fast-ticket-backend) ──► Hyperdrive ──► Supabase Postgres   ← คำสั่งอ่าน/เขียนข้อมูลทั้งหมด
-              └──► Google Apps Script ──► Google Drive + Supabase                  ← สร้าง PDF · แจ้งซ่อม (พร้อมรูป) · ลบ PDF ร่าง
+              └──► Google Apps Script ──► Supabase Storage + Supabase Postgres          ← สร้าง PDF · แจ้งซ่อม (พร้อมรูป) · ลบ PDF ร่าง
 ```
 
 **ทำไม:** GAS ใช้ ~1.5–2 วินาทีต่อคำขอก่อนแตะฐานข้อมูลด้วยซ้ำ (รันฝั่งอเมริกา + redirect 302) ·
 Worker รันที่ Cloudflare ใกล้ผู้ใช้ และ Hyperdrive ถือ connection ไปฐานข้อมูลไว้ให้แล้ว คาดว่าแต่ละคำขอเหลือไม่ถึงครึ่งวินาที
 (ยังไม่ได้วัดกับระบบจริง — วัดหลัง deploy ด้วยแท็บ Network ของเบราว์เซอร์)
 
-**ส่วนที่ยังอยู่ GAS:** `generateDocument` · `createTicket` · `deleteTempPdf` — ต้องใช้ Google Drive (เก็บ PDF/รูป)
-ซึ่ง Worker ใช้ไม่ได้ · หน้าเว็บแยกส่งเองอัตโนมัติ (`FT_GAS_ONLY` ใน `DEMO/common.js`)
+**ส่วนที่ยังอยู่ GAS:** `generateDocument` · `createTicket` · `deleteTempPdf` — ใช้ `HtmlService` แปลงแม่แบบ PDF ภาษาไทยแล้วอัปโหลดเข้า Supabase Storage (`fast-ticket-files`)
+หน้าเว็บแยกส่งเองอัตโนมัติ (`FT_GAS_ONLY` ใน `DEMO/common.js`)
 
 ## Worker 2 ตัวใน Cloudflare — อย่าสับสน
 
@@ -81,9 +81,17 @@ npx wrangler hyperdrive create fast-ticket-db --caching-disabled --connection-st
    - รหัสผ่านถูกเก็บแบบเข้ารหัสใน Cloudflare ไม่อยู่ใน repo
 3. คำสั่งจะตอบ `id` กลับมา → เอาไปใส่แทน `ใส่_HYPERDRIVE_ID_ตรงนี้` ใน `wrangler.jsonc` (id ไม่ใช่ความลับ commit ได้)
 
-### 4. ตรวจ Channel ID
+### 4. ตรวจ Channel ID และตั้งรหัสลับบัตรผ่าน 8 ชม. (`SESSION_SECRET`)
 `LIFF_CHANNEL_ID` ใน `wrangler.jsonc` ตั้งไว้ `2010392375` (ตัวเลขหน้า `-` ของ LIFF ID ใน `DEMO/config.js`)
 ต้องตรงกับ Apps Script → Project Settings → Script Properties → `LIFF_CHANNEL_ID`
+
+ตั้งกุญแจลับสำหรับเซ็นบัตรผ่านระบบอายุ 8 ชม. (ช่วยให้เจ้าหน้าที่ IT ไม่ต้องล็อกอิน LINE ซ้ำทุกชั่วโมง — ห้ามใส่ใน `wrangler.jsonc`):
+
+```bash
+npx wrangler secret put SESSION_SECRET
+```
+
+(ใส่ข้อความสุ่มยาวอย่างน้อย 32 ตัวอักษร เช่น รหัสสุ่มภาษาอังกฤษปนตัวเลข · ถ้ายังไม่ตั้ง ระบบจะยังใช้งานได้ปกติด้วย LINE ID Token ตามเดิม)
 
 ### 5. Deploy
 
@@ -114,6 +122,7 @@ npx wrangler deploy
 | deploy หลังแก้โค้ด | `npx wrangler deploy` |
 | ดู log สด (error ของแต่ละคำขอ) | `npx wrangler tail` หรือ Cloudflare dashboard → Workers → fast-ticket-backend → Logs |
 | เปลี่ยนรหัสผ่าน DB | `npx wrangler hyperdrive update <id> --origin-password="รหัสใหม่"` (+ แก้ `gas/Code.gs` ด้วย) |
+| เปลี่ยนกุญแจบัตรผ่าน 8 ชม. | `npx wrangler secret put SESSION_SECRET` (บัตรผ่านเก่าทั้งหมดจะหมดอายุทันที) |
 
 ## ข้อแตกต่างจาก GAS ที่ควรรู้
 - **ไม่มีแคชผลอ่าน** — อ่านจาก DB ทุกครั้ง (เร็วพออยู่แล้วผ่าน Hyperdrive) ข้อมูลจึงสดเสมอ ไม่ต้องล้างแคช

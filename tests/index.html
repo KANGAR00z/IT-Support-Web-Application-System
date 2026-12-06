@@ -152,10 +152,60 @@ window.__cache = cache;
 window.Jdbc = { Types: { VARCHAR: 12, INTEGER: 4 } };
 window.CacheService = { getScriptCache: () => ({ get: k => cache[k] ?? null, put: (k, v) => { cache[k] = v; }, remove: k => { delete cache[k]; },
   putAll: (o) => Object.assign(cache, o), getAll: (ks) => Object.fromEntries(ks.filter(k => k in cache).map(k => [k, cache[k]])) }) };
-window.PropertiesService = { getScriptProperties: () => ({ getProperty: () => 'CH' }) };
+const TEST_SUPABASE_URL = 'https://test-proj.supabase.co';
+const TEST_SUPABASE_KEY = 'sb_secret_test_key';   // กุญแจแบบใหม่ (ไม่ใช่ JWT) — Supabase จริงรับเฉพาะ header apikey
+window.PropertiesService = {
+  getScriptProperties: () => ({
+    getProperty: (k) => {
+      if (k === 'SUPABASE_URL') return TEST_SUPABASE_URL;
+      if (k === 'SUPABASE_SERVICE_ROLE_KEY') return TEST_SUPABASE_KEY;
+      return 'CH';
+    },
+  }),
+};
 window.__sub = 'Uadmin';   // who is calling (set by tests)
-window.UrlFetchApp = { fetch: (u, o) => ({ getResponseCode: () => 200,
-  getContentText: () => JSON.stringify({ aud: 'CH', sub: o.payload.id_token, exp: Date.now() / 1000 + 600 }) }) };
+// จำลอง Supabase Storage ไว้ในหน่วยความจำ (ลบ DriveApp ออกทั้งหมด เพื่อยืนยันว่า gas/ ไม่เรียก Drive อีกต่อไป)
+window.__storage = {};
+let callSeq = 0;
+let uuidSeq = 0;
+window.UrlFetchApp = {
+  fetch: (u, o) => {
+    const storagePrefix = TEST_SUPABASE_URL + '/storage/v1/object/';
+    if (String(u).startsWith(storagePrefix)) {
+      const headers = (o && o.headers) || {};
+      // จำลองกฎจริง: sb_secret_ ส่งใน apikey เท่านั้น ถ้าแนบ Authorization: Bearer มาด้วยจะโดน 401
+      if (headers.apikey !== TEST_SUPABASE_KEY || headers.Authorization) {
+        return { getResponseCode: () => 401, getContentText: () => '{"error":"Unauthorized"}' };
+      }
+      const rest = String(u).slice(storagePrefix.length);
+      const slash = rest.indexOf('/');
+      const bucket = slash >= 0 ? rest.slice(0, slash) : '';
+      const objectPath = slash >= 0 ? rest.slice(slash + 1) : '';
+      // จำลองกฎของ Supabase Storage: ชื่อไฟล์ต้องเป็นตัวอักษรภาษาอังกฤษล้วน ไม่มีช่องว่าง (ไม่งั้นคืน 400 InvalidKey)
+      if (!bucket || !/^(pdfs|images)\/[A-Za-z0-9._-]+$/.test(objectPath)) {
+        return { getResponseCode: () => 400, getContentText: () => '{"statusCode":"400","error":"InvalidKey"}' };
+      }
+      const method = String((o && o.method) || 'get').toLowerCase();
+      if (method === 'post') {
+        window.__storage[objectPath] = window.__storage[objectPath] || { deleted: false, contentType: o.contentType };
+        return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ Key: bucket + '/' + objectPath }) };
+      }
+      if (method === 'delete') {
+        if (!window.__storage[objectPath]) {
+          return { getResponseCode: () => 404, getContentText: () => '{"statusCode":"404","error":"not_found"}' };
+        }
+        // ตรวจ !need เพื่อไม่ให้รอบ replay ที่ยังค้าง query มาสั่งลบก่อนจบรอบจริง
+        if (!need) window.__storage[objectPath].deleted = true;
+        return { getResponseCode: () => 200, getContentText: () => '{"message":"Successfully deleted"}' };
+      }
+      return { getResponseCode: () => 405, getContentText: () => '{"error":"Method Not Allowed"}' };
+    }
+    return {
+      getResponseCode: () => 200,
+      getContentText: () => JSON.stringify({ aud: 'CH', sub: o.payload.id_token, exp: Date.now() / 1000 + 600 }),
+    };
+  },
+};
 const enc = new TextEncoder();
 window.Utilities = {
   DigestAlgorithm: { SHA_256: 'SHA-256', MD5: 'MD5' }, Charset: { UTF_8: 'utf8' },
@@ -165,23 +215,11 @@ window.Utilities = {
   base64Encode: (d) => btoa(String.fromCharCode(...d.map(x => x & 255))),
   base64EncodeWebSafe: (d) => btoa(String.fromCharCode(...d.map(x => x & 255))).replace(/\+/g, '-').replace(/\//g, '_'),
   base64Decode: (s) => Array.from(atob(s), c => c.charCodeAt(0)),
+  // สร้าง UUID ที่คงที่ในทุกรอบ replay ของคำขอเดียวกัน เพื่อไม่ให้พารามิเตอร์ INSERT เปลี่ยนไปมาระหว่างรัน
+  getUuid: () => '00000000-0000-4000-8000-' + String(callSeq * 100 + (++uuidSeq)).padStart(12, '0'),
   newBlob: (d) => { const bytes = typeof d === 'string' ? Array.from(enc.encode(d)) : d;
     return { getBytes: () => bytes, getDataAsString: () => new TextDecoder().decode(new Uint8Array(bytes)) }; },
   gzip: (b) => b, ungzip: (b) => b,
-};
-// Drive: file id from the content, so doPost reruns (see gasCall) get the same URL and the INSERT is not "new" each round
-window.__drive = {};
-window.DriveApp = { Access: { ANYONE_WITH_LINK: 1 }, Permission: { VIEW: 1 },
-  getFolderById: () => ({ createFile: (blob) => {
-    let h = 7; for (const b of blob.getBytes()) h = (h * 31 + b) | 0;
-    const id = 'F' + String(h >>> 0).padStart(29, '0');
-    window.__drive[id] = window.__drive[id] || { trashed: false };
-    return { setSharing() {}, getUrl: () => 'https://drive.google.com/file/d/' + id + '/view?usp=drivesdk' };
-  } }),
-  getFileById: (id) => ({
-    getParents: () => { let done = false; return { hasNext: () => !done, next: () => { done = true; return { getId: () => FOLDER_ID }; } }; },
-    // need != null = this run stopped at an unknown query and will be replayed; real GAS never sees that run
-    setTrashed: (v) => { if (!need && window.__drive[id]) window.__drive[id].trashed = v; } }),
 };
 // generateDocument: render the template as JSON of its data (window.__memo = what Template.html would print)
 window.HtmlService = { createTemplateFromFile: () => {
@@ -209,7 +247,9 @@ if (window.TARGET === 'gas') {
 // one HTTP request -> doPost, rerunning until every query it needs has a result
 window.gasCall = async (bodyText) => {
   results.clear();
+  callSeq++;
   for (let round = 0; round < 60; round++) {
+    uuidSeq = 0;
     need = null;
     const out = doPost({ postData: { contents: bodyText } });
     if (!need) return out;
@@ -233,7 +273,7 @@ if (window.TARGET === 'worker') {
     tx: (fn) => c.transaction(async (t) => { const r = await fn(pg(t)); if (r && r.status === 'error') await t.rollback(); return r; }),
   });
   window.api = (action, data, sub) => W.handle(JSON.stringify({ action, idToken: sub || window.__sub, data: data || {} }),
-    { db: pg(db), verifyToken: async (tok) => ({ ok: true, userId: tok }) });
+    { db: pg(db), verifyToken: async (tok) => ({ ok: true, userId: tok }), sessionSecret: 'test-session-secret-for-pglite-tests' });
 }
 window.engineReady = true;
 log('engine ready (' + window.TARGET + ') — running tests.js …');

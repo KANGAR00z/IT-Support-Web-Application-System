@@ -287,13 +287,13 @@ function softDeleteTicket_(conn, ticketId, byUserId) {
   return stmt.executeUpdate();
 }
 
-// มีตั๋วไหนใช้ไฟล์ Drive นี้อยู่ไหม — เอกสารฉบับจริง หรือรูปอาการเสีย (อยู่โฟลเดอร์เดียวกัน)
-// ห้ามลบไฟล์แบบนั้นในฐานะ "ไฟล์ชั่วคราว" (deleteTempPdf เปิดให้ทุกคนที่ login)
-function isPdfUsedByTicket_(conn, fileId) {
+// ตรวจว่ามีตั๋วใบไหนอ้างอิงไฟล์นี้อยู่ในฐานข้อมูลหรือไม่ (ทั้งเอกสาร PDF และรูปอาการเสียใน Supabase Storage)
+// ป้องกันการลบไฟล์ของตั๋วที่บันทึกไปแล้วผ่านคำสั่ง deleteTempPdf (ซึ่งเปิดให้ทุกคนที่ล็อกอินเรียกได้)
+function isPdfUsedByTicket_(conn, objectPath) {
   const stmt = conn.prepareStatement(
     'SELECT 1 FROM "TICKET" WHERE "Doc_PDF_URL" LIKE ? OR "Image_URL" LIKE ? LIMIT 1');
-  stmt.setString(1, '%' + fileId + '%');
-  stmt.setString(2, '%' + fileId + '%');
+  stmt.setString(1, '%' + objectPath + '%');
+  stmt.setString(2, '%' + objectPath + '%');
   return stmt.executeQuery().next();
 }
 

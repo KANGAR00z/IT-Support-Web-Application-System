@@ -259,13 +259,34 @@ await checkKb('size 5 p4', { pageSize: 5, page: 4 });
 
 // ---------- แจ้งซ่อม: เบอร์ภายใน + รูปอาการเสีย (ท้ายสุด — เพิ่มตั๋วแล้วยอดที่ตรวจข้างบนจะเปลี่ยน) ----------
 if (window.TARGET === 'worker') {
-  // createTicket ใช้ Drive จึงอยู่ที่ GAS — เพิ่มตั๋วตรงใน DB แล้วดูว่า Worker ส่งเบอร์/รูปออกมาครบ
+  // createTicket อัปโหลดไฟล์ผ่าน GAS — เพิ่มตั๋วตรงใน DB แล้วดูว่า Worker ส่งเบอร์/รูปออกมาครบ
   await window.db.query(`INSERT INTO "TICKET" ("LINE_User_ID", "Office_ID", "Category_ID", "Issue_Detail", "Status", "Contact_Phone", "Image_URL")
-    VALUES ('Ustaff005', 2, 2, 'ทดสอบเบอร์และรูป', 1, '64305', 'https://drive.google.com/file/d/F0000000000000000000000000000001/view')`);
+    VALUES ('Ustaff005', 2, 2, 'ทดสอบเบอร์และรูป', 1, '64305', 'https://test-proj.supabase.co/storage/v1/object/public/fast-ticket-files/images/img_0001.jpg')`);
   const t = (await api('getMyTickets', {}, 'Ustaff005')).tickets.find(x => x.detail === 'ทดสอบเบอร์และรูป') || {};
-  eq('phone + photo from DB', [t.phone, /^https:\/\/drive\.google\.com\//.test(t.imageUrl)], ['64305', true]);
+  eq('phone + photo from DB', [t.phone, /^https:\/\/test-proj\.supabase\.co\/storage\/v1\/object\/public\/fast-ticket-files\/images\//.test(t.imageUrl)], ['64305', true]);
   const gasOnly = await api('createTicket', {}, 'Ustaff005');
   ok('createTicket stays on GAS', gasOnly.status === 'error' && /ไม่พบคำสั่ง/.test(gasOnly.message));
+
+  // บัตรผ่านระบบ 8 ชม. (Session Token): ออกได้เฉพาะ IT/Admin ด้วย LINE token จริง, ใช้เรียก API ได้, ห้ามต่ออายุซ้ำด้วยบัตรเดิม, ลดสิทธิ์แล้วตัดทันที
+  const sessAdmin = await api('createSession', {}, 'Uadmin');
+  ok('admin createSession ok', sessAdmin.status === 'success' && /^ft1\./.test(sessAdmin.sessionToken) && sessAdmin.ttlSec === 28800 && sessAdmin.expiresAt > Date.now() + 7 * 3600e3);
+  const sessIt = await api('createSession', {}, 'Uit');
+  ok('IT createSession ok', sessIt.status === 'success' && /^ft1\./.test(sessIt.sessionToken));
+  const sessStaff = await api('createSession', {}, 'Ustaff001');
+  ok('Staff cannot createSession', sessStaff.status === 'error' && /ไม่มีสิทธิ์/.test(sessStaff.message));
+  const boardWithSess = await api('getBoard', { closedDays: 0, pages: { 1: 1, 2: 1, 3: 1 } }, sessIt.sessionToken);
+  ok('session token authenticates getBoard', boardWithSess.status === 'success' && boardWithSess.columns.length === 3);
+  const profWithSess = await api('getMyProfile', {}, sessAdmin.sessionToken);
+  ok('session token authenticates getMyProfile', profWithSess.status === 'success' && profWithSess.profile.name === user('Uadmin').name);
+  const chainSess = await api('createSession', {}, sessAdmin.sessionToken);
+  ok('cannot mint new session from session token', chainSess.status === 'error' && chainSess.code === 'AUTH_INVALID');
+  const badSess = await api('getBoard', { pages: { 1: 1, 2: 1, 3: 1 } }, sessAdmin.sessionToken.slice(0, -1) + (sessAdmin.sessionToken.endsWith('A') ? 'B' : 'A'));
+  ok('tampered session token rejected', badSess.status === 'error' && badSess.code === 'AUTH_INVALID');
+  // ลดสิทธิ์ Uit -> staff ชั่วคราว บัตรผ่านที่ยังไม่หมดอายุต้องโดนปฏิเสธทันที (เพราะอ่าน Role สดจาก DB)
+  await api('updateUserRole', { userId: 'Uit', role: 'staff' }, 'Uadmin');
+  const revokedBoard = await api('getBoard', { pages: { 1: 1, 2: 1, 3: 1 } }, sessIt.sessionToken);
+  ok('demoted user session rejected immediately', revokedBoard.status === 'error' && /ไม่มีสิทธิ์/.test(revokedBoard.message));
+  await api('updateUserRole', { userId: 'Uit', role: 'it' }, 'Uadmin');
 } else {
   const base = { apiVersion: 2, displayName: 'ทดสอบ แจ้งใหม่', position: 'ทดสอบ', branchId: 20, departmentId: 1, categoryId: 2,
     issueDetail: 'ทดสอบเบอร์และรูป', docPdfUrl: null };
@@ -275,12 +296,13 @@ if (window.TARGET === 'worker') {
   ok('create with photo ok ' + JSON.stringify(r), r.status === 'success');
   const t = (await api('getMyTickets', {}, 'Ustaff005')).tickets.find(x => x.id === r.ticketId) || {};
   eq('phone stored', t.phone, '64305');
-  ok('photo url made by server, client url ignored ' + t.imageUrl, /^https:\/\/drive\.google\.com\/file\/d\//.test(t.imageUrl));
+  ok('photo url made by server, client url ignored ' + t.imageUrl,
+    /^https:\/\/test-proj\.supabase\.co\/storage\/v1\/object\/public\/fast-ticket-files\/images\/img_[0-9a-f-]+\.jpg$/.test(t.imageUrl));
   const b = await api('getBoard', { closedDays: 0, pages: { 1: 1, 2: 1, 3: 1 } });
   const bt = b.columns[0].tickets.find(x => x.id === r.ticketId) || {};
   eq('board has phone + photo', [bt.phone, bt.imageUrl], ['64305', t.imageUrl]);
   const del = await api('deleteTempPdf', { url: t.imageUrl }, 'Ustaff009');
-  ok('ticket photo cannot be trashed as a temp file', del.status === 'error' && !Object.values(window.__drive).some(f => f.trashed));
+  ok('ticket photo cannot be deleted as a temp file', del.status === 'error' && !Object.values(window.__storage).some(f => f.deleted));
   ok('reject gif', (await api('createTicket', Object.assign({}, base, { imageData: img, imageType: 'image/gif' }), 'Ustaff005')).status === 'error');
   ok('reject > 3MB', (await api('createTicket', Object.assign({}, base, { imageData: 'A'.repeat(4.2e6), imageType: 'image/jpeg' }), 'Ustaff005')).status === 'error');
   const r2 = await api('createTicket', Object.assign({}, base, { phone: '-' }), 'Ustaff005');
@@ -292,6 +314,8 @@ if (window.TARGET === 'worker') {
     department: 'สำนักงานสรรพสามิตพื้นที่ตรัง สาขาเมืองตรัง ส่วนอำนวยการ', section: 'ส่วนอำนวยการ',
     phone: '1234', description: 'x'.repeat(450), photo: 'data:image/jpeg;base64,AAAA' }, 'Ustaff007');
   ok('document ok ' + JSON.stringify(doc1), doc1.status === 'success' && doc1.ticketId > 0);
+  ok('pdf stored in supabase storage ' + doc1.url,
+    /^https:\/\/test-proj\.supabase\.co\/storage\/v1\/object\/public\/fast-ticket-files\/pdfs\/memo_TK-\d+_[0-9a-f-]+\.pdf$/.test(doc1.url));
   const m = window.__memo || {};
   eq('memo fields', [m.code, m.branch, m.section, m.phone, (m.description || '').length, !!m.photo, (m.cats || []).filter(c => c.on).map(c => c.label)],
     ['TK-' + doc1.ticketId, 'สำนักงานสรรพสามิตพื้นที่ตรัง สาขาเมืองตรัง', 'ส่วนอำนวยการ', '๑๒๓๔', 400, true, ['เครือข่าย']]);
@@ -302,6 +326,14 @@ if (window.TARGET === 'worker') {
   ok('another user gets another number', (await api('generateDocument', { name: 'y' }, 'Ustaff008')).ticketId !== doc1.ticketId);
   const c1 = await api('createTicket', Object.assign({}, base, { docPdfUrl: doc1.url }), 'Ustaff007');
   eq('ticket uses the reserved number ' + JSON.stringify(c1), c1.ticketId, doc1.ticketId);
+  // ตรวจความปลอดภัยของ deleteTempPdf: ลบ PDF ของตั๋วจริงไม่ได้ แต่ลบฉบับร่างที่ไม่ได้ใช้ได้ และบล็อกโดเมนปลอม
+  const delUsed = await api('deleteTempPdf', { url: doc1.url }, 'Ustaff009');
+  ok('saved ticket pdf cannot be deleted', delUsed.status === 'error');
+  const delDraft = await api('deleteTempPdf', { url: doc2.url }, 'Ustaff007');
+  const doc2Path = doc2.url.split('/public/fast-ticket-files/')[1];
+  ok('unused draft pdf deleted from storage', delDraft.status === 'success' && window.__storage[doc2Path]?.deleted === true);
+  const delEvil = await api('deleteTempPdf', { url: 'https://evil.example/storage/v1/object/public/fast-ticket-files/pdfs/memo_draft_1.pdf' }, 'Ustaff009');
+  ok('foreign domain rejected by deleteTempPdf', delEvil.status === 'error');
   const c2 = await api('createTicket', base, 'Ustaff007');
   ok('next ticket gets a new number', c2.status === 'success' && c2.ticketId > doc1.ticketId);
   ok('detail over limit rejected', (await api('createTicket', Object.assign({}, base, { issueDetail: 'ก'.repeat(500) }), 'Ustaff007')).status === 'error');

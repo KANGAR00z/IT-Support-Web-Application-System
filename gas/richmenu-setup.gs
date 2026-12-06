@@ -12,15 +12,15 @@
         *** อย่า hardcode token ในไฟล์ / อย่า commit token ขึ้น git ***
      3) อัปโหลดรูป rich menu 2 รูปขึ้น Google Drive แล้วเอา File ID มาใส่ใน CONFIG ด้านล่าง
           - ขนาดรูป: 2500x1686 (เต็ม) หรือ 2500x843 (เตี้ย) · .png/.jpg · <1MB
-     4) ใส่ MY_LIFF_ID / ADMIN_LIFF_ID (จาก config.js) ให้ตรง
+     4) ใส่ MY_LIFF_ID (จาก config.js — ใช้ LIFF App ตัวเดียวทั้งระบบ โดยต่อท้าย /admin.html หรือ /history.html)
      5) รันฟังก์ชัน setupAllRichMenus() หนึ่งครั้ง → ได้ richMenuId ทั้งสอง (ดูใน Log)
      6) ใส่ userId ของเจ้าหน้าที่ IT ใน IT_STAFF_USER_IDS แล้วรัน linkITStaff()
    ============================================================================= */
 
 // ---------- CONFIG (แก้ค่าตรงนี้) ----------
 const RM = {
-  MY_LIFF_ID:    '2010392375-KFCzC8ai',  // LIFF หน้าแจ้งซ่อม (index.html)
-  ADMIN_LIFF_ID: '',                      // LIFF หน้า admin (admin.html) — เอามาจาก LIFF app #2
+  // ยุบรวมใช้ LIFF App ตัวเดียวทั้งระบบ (หน้าแจ้งซ่อม = /, หน้าประวัติ = /history.html, หน้าแอดมิน = /admin.html)
+  MY_LIFF_ID:    '2010392375-KFCzC8ai',
 
   // File ID ของรูป rich menu บน Google Drive (คลิกขวาไฟล์ใน Drive → Share → ดึง id จาก URL)
   STAFF_IMAGE_FILE_ID: '',                // รูปเมนูปกติ (ปุ่มเดียว: แจ้งซ่อม)
@@ -60,9 +60,9 @@ function staffMenuJson() {
   };
 }
 
-// เมนู IT: แบ่งครึ่ง ซ้าย "แจ้งซ่อม" · ขวา "จัดการงาน" → เปิด LIFF admin
+// เมนู IT: แบ่งครึ่ง ซ้าย "แจ้งซ่อม" · ขวา "จัดการงาน" → เปิดหน้า admin ผ่าน subpath /admin.html ของ LIFF ตัวหลัก
 function itMenuJson() {
-  if (!RM.ADMIN_LIFF_ID) throw new Error('ยังไม่ได้ตั้ง RM.ADMIN_LIFF_ID (สร้าง LIFF app #2 ก่อน)');
+  if (!RM.MY_LIFF_ID) throw new Error('ยังไม่ได้ตั้ง RM.MY_LIFF_ID');
   return {
     size: { width: 2500, height: 843 },
     selected: true,
@@ -72,7 +72,7 @@ function itMenuJson() {
       { bounds: { x: 0, y: 0, width: 1250, height: 843 },
         action: { type: 'uri', label: 'แจ้งซ่อม', uri: 'https://liff.line.me/' + RM.MY_LIFF_ID } },
       { bounds: { x: 1250, y: 0, width: 1250, height: 843 },
-        action: { type: 'uri', label: 'จัดการงาน', uri: 'https://liff.line.me/' + RM.ADMIN_LIFF_ID } },
+        action: { type: 'uri', label: 'จัดการงาน', uri: 'https://liff.line.me/' + RM.MY_LIFF_ID + '/admin.html' } },
     ],
   };
 }

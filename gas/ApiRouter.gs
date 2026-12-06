@@ -4,7 +4,7 @@
    วิธี deploy: วางทุกไฟล์ใน gas/ ทับในโปรเจกต์ Apps Script (Code.gs ไม่อยู่ใน git — ไม่ต้องแตะ)
      ⚠️ ลบไฟล์ AdminApi.gs เดิมออกจากโปรเจกต์ ไม่งั้นฟังก์ชันซ้ำกันและตัวเก่าอาจทับตัวใหม่
      Deploy → Manage deployments → ✏️ → Version: "New version" → Deploy
-   Script Property ที่ต้องมี: LIFF_CHANNEL_ID = Channel ID ของ LINE Login channel
+   Script Properties ที่ต้องมี: LIFF_CHANNEL_ID, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
 
    🔒 AUTH: config.js เป็น public repo -> ใครก็เห็น GAS URL แล้วยิง curl ตรงได้ การเช็คสิทธิ์ฝั่ง
       client เป็นแค่ UX ปลอมกันไม่ได้ จึงต้อง verify ที่ server: client แนบ LIFF ID Token (JWT ที่

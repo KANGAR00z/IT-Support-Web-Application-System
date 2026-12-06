@@ -29,7 +29,11 @@ export default {
     const db = connect(env.HYPERDRIVE.connectionString);
     try {
       const body = await request.text();
-      return json(await handle(body, { db, verifyToken: lineVerifier(env.LIFF_CHANNEL_ID) }));
+      return json(await handle(body, {
+        db,
+        verifyToken: lineVerifier(env.LIFF_CHANNEL_ID),
+        sessionSecret: env.SESSION_SECRET || '',
+      }));
     } finally {
       ctx.waitUntil(db.end());   // ปิดหลังส่งคำตอบไปแล้ว ไม่ให้ผู้ใช้รอ
     }

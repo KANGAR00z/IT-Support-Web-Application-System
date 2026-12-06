@@ -35,16 +35,30 @@ function reserveTicketId_(userId) {
   return r;
 }
 
-// ลบ PDF ฉบับร่างที่ผู้แจ้งกดยกเลิก — ACL '*' (ทุกคนที่ login) จึงต้องกันไม่ให้ใช้ลบเอกสารจริง:
-// ลบได้เฉพาะไฟล์ในโฟลเดอร์ระบบ และยังไม่มีตั๋วใบไหนอ้างถึง
+// ลบ PDF ฉบับร่างที่ผู้แจ้งกดยกเลิก — ACL '*' (ทุกคนที่ login) จึงต้องป้องกันไม่ให้ใช้ลบเอกสารจริงหรือรูปแนบ:
+// ลบได้เฉพาะไฟล์ในโฟลเดอร์ pdfs/ ของถังเก็บระบบ และต้องยังไม่มีตั๋วใบไหนอ้างถึงในฐานข้อมูล
 function deleteTempPdf(data) {
-  const fileId = driveFileId_(data && data.url);
-  if (!fileId) return fail_('ไม่พบ File ID ใน URL');
-  const used = withConn_(function (conn) { return { used: isPdfUsedByTicket_(conn, fileId) }; });
+  const rawUrl = String((data && data.url) || '').trim();
+  const objectPath = storageObjectPath_(rawUrl);
+  if (!objectPath) return fail_('ไม่พบตำแหน่งไฟล์ใน URL');
+  // ตรวจซ้ำว่าลิงก์มาจาก SUPABASE_URL ของโปรเจกต์เราจริง กันคนแอบส่งโดเมนอื่นที่มีเส้นทางคล้ายกัน
+  try {
+    const cfg = supabaseStorageConfig_();
+    if (rawUrl.indexOf(cfg.url + '/storage/v1/object/public/' + STORAGE_BUCKET + '/') !== 0) {
+      return fail_('ลิงก์ไฟล์ไม่ได้มาจากถังเก็บเอกสารของระบบ');
+    }
+  } catch (error) {
+    return fail_(error.message || error.toString());
+  }
+  // อนุญาตให้ลบผ่านคำสั่งนี้ได้เฉพาะไฟล์เอกสาร PDF ร่างในโฟลเดอร์ pdfs/ เท่านั้น (ห้ามลบรูปใน images/)
+  if (objectPath.indexOf('pdfs/') !== 0) {
+    return fail_('ลบได้เฉพาะไฟล์เอกสาร PDF ชั่วคราวเท่านั้น');
+  }
+  const used = withConn_(function (conn) { return { used: isPdfUsedByTicket_(conn, objectPath) }; });
   if (used.status === 'error') return used;
   if (used.used) return fail_('ไฟล์นี้เป็นเอกสารของตั๋วที่บันทึกแล้ว ลบไม่ได้');
   try {
-    const reason = trashMemoFile_(fileId);
+    const reason = deleteStorageFile_(objectPath);
     return reason ? fail_(reason) : ok_({ message: 'ลบไฟล์ชั่วคราวสำเร็จ' });
   } catch (error) {
     return fail_(error.toString());
@@ -82,7 +96,7 @@ function createTicket(data, auth) {
     if (!ext) return fail_('แนบได้เฉพาะรูป JPG / PNG / WEBP');
     if (String(data.imageData).length * 3 / 4 > IMAGE_MAX_BYTES) return fail_('รูปใหญ่เกินไป — ลองถ่ายใหม่หรือเลือกรูปอื่น');
     try {
-      imageUrl = saveTicketImage_(String(data.imageData), data.imageType, 'รูปแจ้งซ่อม_' + new Date().getTime() + '.' + ext);
+      imageUrl = saveTicketImage_(String(data.imageData), data.imageType, ext);
     } catch (error) {
       return fail_('บันทึกรูปไม่สำเร็จ: ' + error);
     }
@@ -109,9 +123,9 @@ function createTicket(data, auth) {
     });
     return ok_({ message: 'สร้างรายการแจ้งซ่อมสำเร็จ', ticketId: ticketId });
   });
-  // บันทึกตั๋วไม่สำเร็จ -> รูปที่เพิ่งอัปโหลดไม่มีใครอ้างถึง ทิ้งลงถังขยะ (กู้ได้ 30 วัน)
+  // บันทึกตั๋วลงฐานข้อมูลไม่สำเร็จ -> ลบรูปที่เพิ่งอัปโหลดขึ้น Supabase Storage ทิ้งเพื่อไม่ให้ไฟล์ขยะค้าง
   if (res.status === 'error' && imageUrl) {
-    try { trashMemoFile_(driveFileId_(imageUrl)); } catch (e) { /* ลบไม่ได้ก็แค่เหลือไฟล์ค้าง */ }
+    try { deleteStorageFile_(storageObjectPath_(imageUrl)); } catch (e) { /* ลบไม่ได้ก็แค่เหลือไฟล์ค้าง */ }
   }
   if (res.status === 'success') cache_().remove(resvKey);   // ใช้เลขที่จองแล้ว — ใบถัดไปจองใหม่
   return res;

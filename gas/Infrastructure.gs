@@ -1,5 +1,5 @@
 /* =============================================================================
-   FAST TICKET · Infrastructure.gs — ชั้นนอกสุด: ฐานข้อมูล (JDBC) + Google Drive / PDF
+   FAST TICKET · Infrastructure.gs — ชั้นนอกสุด: ฐานข้อมูล (JDBC) + Supabase Storage / PDF
    getDbConnection() อยู่ใน Code.gs (มีรหัส DB — ไม่อยู่ใน git)
    ============================================================================= */
 
@@ -163,7 +163,7 @@ function setIntOrNull_(stmt, index, value) {
 }
 
 // -----------------------------------------------------------------------------
-// Drive: ใบแจ้งซ่อม PDF (A4 หน้าเดียว) จาก Template.html (แชร์แบบมีลิงก์ดูได้) -> คืน URL
+// Supabase Storage: อัปโหลดใบแจ้งซ่อม PDF (A4 หน้าเดียว) และรูปอาการเสียเข้าถัง fast-ticket-files
 // template พิมพ์แค่ d.xxx — ค่าทุกช่องเตรียมใน memoData_ ที่นี่ (เลขไทย, แยกสาขา/ส่วน, ช่องติ๊ก)
 // -----------------------------------------------------------------------------
 const TH_MONTHS_ = ['มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
@@ -215,37 +215,81 @@ function memoData_(form, ticketId, now) {
   };
 }
 
+// อ่านค่าเชื่อมต่อ Supabase Storage จาก Script Properties ของโปรเจกต์ Google Apps Script
+// ต้องตั้งค่าไว้ 2 ตัวคือ SUPABASE_URL และ SUPABASE_SERVICE_ROLE_KEY (เก็บแยกนอกโค้ดเพื่อความปลอดภัย)
+function supabaseStorageConfig_() {
+  const props = PropertiesService.getScriptProperties();
+  const url = String(props.getProperty('SUPABASE_URL') || '').trim().replace(/\/+$/, '');
+  const key = String(props.getProperty('SUPABASE_SERVICE_ROLE_KEY') || '').trim();
+  if (!url || !key) {
+    throw new Error('ยังไม่ได้ตั้ง Script Property: SUPABASE_URL หรือ SUPABASE_SERVICE_ROLE_KEY');
+  }
+  return { url: url, key: key };
+}
+
+// สร้าง header สำหรับเรียก Supabase Storage
+// - กุญแจแบบใหม่ (sb_secret_...) ไม่ใช่ JWT -> ต้องส่งใน header apikey เท่านั้น ห้ามใส่ Authorization: Bearer (จะโดน 401)
+// - กุญแจแบบเก่า (service_role ขึ้นต้น eyJ...) เป็น JWT -> ส่งทั้ง apikey และ Authorization: Bearer ตามเดิม
+function storageHeaders_(cfg, extra) {
+  const h = { apikey: cfg.key };
+  if (cfg.key.indexOf('sb_secret_') !== 0) h.Authorization = 'Bearer ' + cfg.key;
+  Object.keys(extra || {}).forEach(function (k) { h[k] = extra[k]; });
+  return h;
+}
+
+// ส่งไฟล์ดิบ (byte array) ขึ้นไปยังถังเก็บไฟล์ใน Supabase Storage แล้วคืนลิงก์ Public URL ที่เปิดดูได้
+function uploadToStorage_(objectPath, bytes, contentType) {
+  const cfg = supabaseStorageConfig_();
+  const endpoint = cfg.url + '/storage/v1/object/' + STORAGE_BUCKET + '/' + objectPath;
+  const res = UrlFetchApp.fetch(endpoint, {
+    method: 'post',
+    contentType: contentType,
+    headers: storageHeaders_(cfg, { 'x-upsert': 'true' }),
+    payload: bytes,
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  if (code < 200 || code >= 300) {
+    throw new Error('อัปโหลดไฟล์ไป Supabase Storage ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText());
+  }
+  return cfg.url + '/storage/v1/object/public/' + STORAGE_BUCKET + '/' + objectPath;
+}
+
+// แปลงแม่แบบ Template.html เป็นไฟล์ PDF หน้าเดียว แล้วเก็บไว้ในโฟลเดอร์ pdfs/ ของ Supabase Storage
 function renderMemoPdf_(form, ticketId) {
   const tpl = HtmlService.createTemplateFromFile('Template');
   tpl.d = memoData_(form, ticketId, new Date());
 
-  const blob = Utilities.newBlob(tpl.evaluate().getContent(), 'text/html', 'temp.html').getAs('application/pdf');
-  blob.setName('แจ้งซ่อม_' + (ticketId ? ticketCode_(ticketId) : 'draft') + '_' + new Date().getTime() + '.pdf');
-
-  const file = DriveApp.getFolderById(FOLDER_ID).createFile(blob);
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  return file.getUrl();
+  const pdfBlob = Utilities.newBlob(tpl.evaluate().getContent(), 'text/html', 'temp.html').getAs('application/pdf');
+  // ใช้ชื่อไฟล์ภาษาอังกฤษ + รหัสสุ่ม UUID เท่านั้น เพราะ Supabase Storage ไม่รองรับชื่อไฟล์ภาษาไทย (InvalidKey) และกันคนเดาลิงก์
+  const prefix = ticketId ? ticketCode_(ticketId) : 'draft';
+  const objectPath = 'pdfs/memo_' + prefix + '_' + Utilities.getUuid() + '.pdf';
+  return uploadToStorage_(objectPath, pdfBlob.getBytes(), 'application/pdf');
 }
 
-// รูปอาการเสีย (base64 จากหน้าเว็บ) -> ไฟล์ในโฟลเดอร์เดียวกับ PDF แชร์แบบมีลิงก์ดูได้ -> คืน URL
-// ชนิด/ขนาดตรวจแล้วใน createTicket
-function saveTicketImage_(base64, mime, fileName) {
-  const blob = Utilities.newBlob(Utilities.base64Decode(base64), mime, fileName);
-  const file = DriveApp.getFolderById(FOLDER_ID).createFile(blob);
-  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-  return file.getUrl();
+// บันทึกรูปอาการเสีย (base64 จากหน้าเว็บ) ขึ้นโฟลเดอร์ images/ ของ Supabase Storage -> คืนลิงก์ Public URL
+// ชนิดและขนาดไฟล์ผ่านการตรวจสอบแล้วใน createTicket
+function saveTicketImage_(base64, mime, ext) {
+  const bytes = Utilities.base64Decode(base64);
+  const objectPath = 'images/img_' + Utilities.getUuid() + '.' + (ext || 'jpg');
+  return uploadToStorage_(objectPath, bytes, mime);
 }
 
-// ย้ายไฟล์ไปถังขยะ (กู้คืนได้ใน 30 วัน) — เฉพาะไฟล์ในโฟลเดอร์ PDF ของระบบเท่านั้น
-// คืน '' ถ้าสำเร็จ หรือข้อความบอกเหตุผลที่ไม่ลบ
-function trashMemoFile_(fileId) {
-  const file = DriveApp.getFileById(fileId);
-  const parents = file.getParents();
-  while (parents.hasNext()) {
-    if (parents.next().getId() === FOLDER_ID) {
-      file.setTrashed(true);
-      return '';
-    }
+// ลบไฟล์ออกจาก Supabase Storage ตามตำแหน่งไฟล์ (เช่น "pdfs/memo_draft_xxx.pdf")
+// คืน '' ถ้าลบสำเร็จ หรือคืนข้อความบอกสาเหตุหากลบไม่สำเร็จ
+function deleteStorageFile_(objectPath) {
+  if (!objectPath || !/^(pdfs|images)\/[A-Za-z0-9._-]+$/.test(objectPath)) {
+    return 'ตำแหน่งไฟล์ไม่ถูกต้อง หรือไม่ได้อยู่ในถังเก็บไฟล์ของระบบ';
   }
-  return 'ไฟล์นี้ไม่ได้อยู่ในโฟลเดอร์เอกสารของระบบ';
+  const cfg = supabaseStorageConfig_();
+  const endpoint = cfg.url + '/storage/v1/object/' + STORAGE_BUCKET + '/' + objectPath;
+  const res = UrlFetchApp.fetch(endpoint, {
+    method: 'delete',
+    headers: storageHeaders_(cfg),
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  // ถ้าลบสำเร็จ (2xx) หรือไฟล์ไม่มีอยู่แล้ว (404) ถือว่าเรียบร้อย
+  if ((code >= 200 && code < 300) || code === 404) return '';
+  return 'ลบไฟล์จาก Supabase Storage ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText();
 }
