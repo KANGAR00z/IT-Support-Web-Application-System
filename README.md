@@ -14,16 +14,16 @@
 
 ---
 
-## หน้าเว็บ (LIFF app ละตัว)
+## หน้าเว็บ (ใช้ LIFF App ตัวเดียวร่วมกันทั้ง 3 หน้า)
 
-| หน้า | ผู้ใช้ | LIFF ID (`config.js`) | ทำอะไร |
+| หน้า | ผู้ใช้ | ลิงก์ผ่าน LIFF (`MY_LIFF_ID`) | ทำอะไร |
 |---|---|---|---|
-| `index.html` | ทุกคน | `MY_LIFF_ID` | แจ้งซ่อม · ตรวจ PDF ก่อนส่ง · จำข้อมูลผู้แจ้ง · หน้าแจ้งสำเร็จพร้อมเลขตั๋ว |
-| `history.html` | ทุกคน | `HISTORY_LIFF_ID` | ดูตั๋วของตัวเอง สถานะ ผู้รับผิดชอบ วิธีแก้ไข |
-| `admin.html` | IT / Admin | `ADMIN_LIFF_ID` | แดชบอร์ด · ตารางงาน (Kanban) · ประวัติการแจ้งซ่อม · ผู้ใช้งาน · ข้อมูลหลัก · ตั้งค่า |
+| `index.html` | ทุกคน | `https://liff.line.me/<MY_LIFF_ID>/` | แจ้งซ่อม · ตรวจ PDF ก่อนส่ง · จำข้อมูลผู้แจ้ง · หน้าแจ้งสำเร็จพร้อมเลขตั๋ว |
+| `history.html` | ทุกคน | `https://liff.line.me/<MY_LIFF_ID>/history.html` | ดูตั๋วของตัวเอง สถานะ ผู้รับผิดชอบ วิธีแก้ไข |
+| `admin.html` | IT / Admin | `https://liff.line.me/<MY_LIFF_ID>/admin.html` | แดชบอร์ด · ตารางงาน (Kanban) · ประวัติการแจ้งซ่อม · ผู้ใช้งาน · ข้อมูลหลัก · ตั้งค่า (พร้อมบัตรผ่าน 8 ชม.) |
 
-> แต่ละหน้าต้อง `liff.init` ด้วย LIFF ID **ของตัวเอง** — ใช้ ID ของหน้าอื่นจะได้ `getIDToken() = null`
-> ทุก LIFF app ต้องอยู่ใต้ LINE Login channel เดียวกัน (backend ตรวจ `aud` กับ `LIFF_CHANNEL_ID` ตัวเดียว)
+> ตั้ง Endpoint URL ของ LIFF App ตัวหลัก (`MY_LIFF_ID`) เป็น `https://fast-ticket-app.darkness7256.workers.dev/` (ลงท้ายด้วย `/`)
+> และเปิด Scopes ทั้ง `openid` และ `profile` · อย่าเพิ่งลบ LIFF App หน้าประวัติเดิมใน LINE Console เพื่อไม่ให้ QR Code บนใบแจ้งซ่อมรุ่นเก่าสแกนไม่ได้
 
 ---
 
@@ -49,7 +49,7 @@ IT-Support-Web-Application-System/
 │   ├── ApiRouter.gs      doPost + ตรวจ LINE ID Token + ACL → ส่งต่อ use case
 │   ├── UseCases.gs       ลอจิกของแต่ละ action (ตรวจ input / transaction / คำตอบ)
 │   ├── Repositories.gs   SQL ทั้งหมด (PreparedStatement)
-│   ├── Infrastructure.gs connection / transaction / Drive-PDF
+│   ├── Infrastructure.gs connection / transaction / Supabase Storage-PDF
 │   ├── Entities.gs       ค่าคงที่ (สถานะ, บทบาท, API_VERSION) + กฎตรวจค่า
 │   ├── Template.html     แม่แบบบันทึกข้อความ (GAS render เป็น PDF)
 │   ├── richmenu-setup.gs สคริปต์ตั้ง rich menu (รันมือครั้งเดียว)
@@ -106,11 +106,16 @@ IT-Support-Web-Application-System/
 
 การกด Save เฉยๆ ไม่พอ ต้อง deploy version ใหม่ URL เดิมถึงจะได้โค้ดใหม่
 
-**Script Properties ที่ต้องตั้ง:**
+**ตั้งค่า Supabase Storage (ทำครั้งเดียว):**
+- ไปที่ Supabase Dashboard → **Storage** → **New bucket** → ตั้งชื่อ `fast-ticket-files` และเปิด **Public bucket** (เปิดให้ดูไฟล์ผ่านลิงก์ได้เหมือนเดิม ส่วนการอัปโหลดและลบทำได้เฉพาะฝั่ง GAS ผ่านกุญแจลับเท่านั้น)
+
+**Script Properties ที่ต้องตั้งใน Google Apps Script:**
 
 | ชื่อ | ค่า |
 |---|---|
 | `LIFF_CHANNEL_ID` | Channel ID ของ **LINE Login channel** (ไม่ใช่ LIFF ID เต็ม) |
+| `SUPABASE_URL` | Project URL ของ Supabase (เช่น `https://xxxx.supabase.co` ดูได้จาก Settings → API) |
+| `SUPABASE_SERVICE_ROLE_KEY` | กุญแจ `service_role` (secret) จาก Settings → API (ใช้เฉพาะฝั่ง GAS ห้ามเปิดเผยในหน้าเว็บ) |
 | `CHANNEL_ACCESS_TOKEN` | ใช้เฉพาะตอนตั้ง rich menu |
 
 ### 3. หน้าเว็บ → Cloudflare Worker
@@ -145,7 +150,7 @@ curl -sL "$GAS_API_URL" -H "Content-Type: text/plain;charset=utf-8" --data-binar
 | Frontend | LINE LIFF · HTML/JS · Tailwind CSS (CDN, ไม่มี build step) · ไอคอน Lucide (ฝัง SVG) |
 | Backend | Google Apps Script (Web App) |
 | Database | Supabase PostgreSQL (ต่อผ่าน JDBC · RLS เปิดทุกตาราง) |
-| เก็บไฟล์ PDF | Google Drive |
+| เก็บไฟล์ PDF / รูปแนบ | Supabase Storage (Bucket: `fast-ticket-files` · ตั๋วเก่ายังเปิดจาก Google Drive ได้) |
 | Auth | LINE ID Token → verify ฝั่ง server + ACL ตามบทบาท |
 | Hosting | Cloudflare Worker (static assets) |
 

@@ -19,17 +19,17 @@ LINE app → LIFF (DEMO/*.html บน Cloudflare Worker)
          Google Apps Script  ── gas/ApiRouter.gs     doPost + ตรวจ token + ACL
                              ├─ gas/UseCases.gs      ลอจิกของแต่ละ action
                              ├─ gas/Repositories.gs  SQL ทั้งหมด
-                             ├─ gas/Infrastructure.gs connection / transaction / Drive-PDF
+                             ├─ gas/Infrastructure.gs connection / transaction / Supabase Storage-PDF
                              ├─ gas/Entities.gs      ค่าคงที่ + กฎตรวจค่า
                              ├─ gas/Template.html    แม่แบบบันทึกข้อความ → PDF
                              └─ gas/Code.gs          DB credentials เท่านั้น · gitignore
               ↓ JDBC
-         Supabase Postgres          + Google Drive (เก็บ PDF บันทึกข้อความ)
+         Supabase Postgres          + Supabase Storage (เก็บ PDF บันทึกข้อความ + รูปอาการเสีย ใน bucket `fast-ticket-files`)
 ```
 
 **ทางใหม่ (2026-11-02): Cloudflare Worker `worker/`** — พอร์ต Router/UseCases/Repositories/Entities เป็น JS module
 ต่อ DB ผ่าน Hyperdrive · เปิดใช้เมื่อตั้ง `WORKER_API_URL` ใน `DEMO/config.js` (ว่าง = GAS ทั้งหมดเหมือนเดิม)
-- คำสั่งที่ใช้ Drive (`generateDocument` / `createTicket` / `deleteTempPdf`) ไป GAS เสมอ (`FT_GAS_ONLY` ใน `common.js`)
+- คำสั่งที่สร้าง PDF และอัปโหลด/ลบไฟล์ขึ้น Supabase Storage (`generateDocument` / `createTicket` / `deleteTempPdf`) ไป GAS เสมอ (`FT_GAS_ONLY` ใน `common.js`)
 - **ลอจิก/SQL มีสองชุด** (`gas/*.gs` กับ `worker/src/*.js`) — แก้ฝั่งหนึ่งต้องแก้อีกฝั่ง แล้วรัน `tests/` ทั้งสองแบบ
   (`/tests/` = GAS · `/tests/?target=worker` = Worker) · ACL อยู่ทั้ง `gas/ApiRouter.gs` และ `worker/src/api.js`
 - Worker ไม่มีแคชผลอ่าน และอ่าน role จาก DB ทุกคำขอ · Hyperdrive ต้องสร้างแบบ `--caching-disabled`
@@ -39,11 +39,14 @@ LINE app → LIFF (DEMO/*.html บน Cloudflare Worker)
 - `DEMO/` → ลากทั้งโฟลเดอร์อัป **Cloudflare Worker**
 - `gas/` → ก๊อปวางใน **Google Apps Script editor** ทีละไฟล์
 
-**หน้าเว็บ 3 หน้า (LIFF app ละตัว)**
-- `DEMO/index.html` — ฟอร์มแจ้งซ่อมของผู้ใช้ทั่วไป (ออกแบบมาสำหรับมือถือ) · `MY_LIFF_ID`
-- `DEMO/history.html` — ประวัติการแจ้งซ่อมของตัวเอง · `HISTORY_LIFF_ID`
-- `DEMO/admin.html` — คอนโซลเจ้าหน้าที่ IT: Dashboard / Task Board / ประวัติการแจ้งซ่อม / Users /
-  ข้อมูลหลัก / Settings · `ADMIN_LIFF_ID`
+**หน้าเว็บ 3 หน้า (ยุบรวมใช้ LIFF App ตัวเดียว `MY_LIFF_ID`)**
+- `DEMO/index.html` — ฟอร์มแจ้งซ่อมของผู้ใช้ทั่วไป (ออกแบบมาสำหรับมือถือ) · รับ subpath `liff.state` ส่งต่อไป `history.html` / `admin.html`
+- `DEMO/history.html` — ประวัติการแจ้งซ่อมของตัวเอง (`/history.html`)
+- `DEMO/admin.html` — คอนโซลเจ้าหน้าที่ IT (`/admin.html`): Dashboard / Task Board / ประวัติการแจ้งซ่อม / Users /
+  ข้อมูลหลัก / Settings · รองรับบัตรผ่านระบบ 8 ชม. (`ft_session_v1`) + ปุ่มออกจากระบบบนแถบด้านบน
+  - **ประตูเข้าสู่ระบบ (`#adminAuthGate`, 2026-12-06):** `#adminShell` (คอนโซลทั้งหมด) ซ่อนอยู่จน `getMyProfile` ยืนยันบทบาท IT/Admin
+    — 5 สถานะใน `setAuthGateState()` : `checking` / `guest` / `forbidden` (โชว์ LINE User ID ให้คัดลอก) / `error` / `authorized`
+    · **ห้ามเรียก `switchView()` หรือยิง API บอร์ด/แดชบอร์ดก่อนผ่านประตู** (เรียกผ่าน `runAdminAuthGate()` เท่านั้น)
 
 **ไฟล์ใน `gas/` แบ่งตาม Clean Architecture แต่ GAS ไม่มีระบบ module** — ทุกไฟล์อยู่ใน global
 scope เดียวกัน ชั้นจึงเป็นข้อตกลง: Router → UseCases → Repositories → Infrastructure, ทุกชั้นใช้ Entities ได้
@@ -148,17 +151,18 @@ DB อยู่โตเกียว (`ap-northeast-1` pooler :6543) แต่ G
     — ไม่มี `selected` แล้ว `form.reset()` จะเลือกตัวแรกที่กดได้ให้เอง (เคยทำให้ตั๋วใบที่สองเป็น "ฮาร์ดแวร์" โดยไม่ได้เลือก)
   - ตรวจข้อมูลด้วย `validateAll()` บอกใต้ช่อง (`#<id>Err`) ไม่ใช้ toast / `reportValidity()`
   - รูปอาการเสีย: ย่อในเครื่อง (ด้านยาว ≤1600px JPEG 80%) ส่ง base64 ไปกับ `createTicket` (`imageData`/`imageType`)
-    → server ตรวจชนิด/ขนาด (`IMAGE_TYPES`, `IMAGE_MAX_BYTES` 3MB) แล้วเก็บใน Drive โฟลเดอร์เดียวกับ PDF → `TICKET.Image_URL`
-    **server ไม่รับ URL รูปจาก client** · ตั๋วบันทึกไม่สำเร็จ = ทิ้งรูปลงถังขยะ · `deleteTempPdf` ห้ามลบไฟล์ที่ตั๋วใช้เป็นรูปด้วย
+    → server ตรวจชนิด/ขนาด (`IMAGE_TYPES`, `IMAGE_MAX_BYTES` 3MB) แล้วเก็บใน Supabase Storage (`fast-ticket-files/images/`) → `TICKET.Image_URL`
+    **server ไม่รับ URL รูปจาก client** · ตั๋วบันทึกไม่สำเร็จ = ลบรูปออกจาก Storage ทันที · `deleteTempPdf` ลบได้เฉพาะ `pdfs/` ที่ไม่มีตั๋วอ้างถึงเท่านั้น
   - เบอร์ภายในเก็บที่ `TICKET.Contact_Phone` (เบอร์ "ตอนแจ้ง" ตรงกับในเอกสาร) — ตั๋วก่อน 2026-11-02 มีแค่ใน PDF
 - คอนโซล admin: กดการ์ด = แผงรายละเอียด (`openTicket` / `syncTicketDrawer` ตามข้อมูลใหม่ทุกครั้งที่ `render()`)
   · มือถือแสดงบอร์ดทีละคอลัมน์ผ่านแท็บสถานะ (`#boardTabs`, `.is-mobile-active`) · ตัวกรองพับในปุ่ม "ตัวกรอง"
   · ซ่อนสิ่งที่ ACL ไม่ยอมให้ทำตามบทบาท (`applyRoleUI` / `roleKnownNotAdmin`) — **ยังไม่รู้บทบาท = แสดงไว้** (server ตรวจซ้ำ)
     ถ้าเพิ่ม action ที่จำกัดบทบาทใน `ACL` ต้องซ่อนปุ่มฝั่งหน้าเว็บให้ตรงกันด้วย
 
-- `config.js` — `MY_LIFF_ID`, `ADMIN_LIFF_ID`, `HISTORY_LIFF_ID`, `GAS_API_URL`
-  **แต่ละหน้าต้อง `liff.init` ด้วย LIFF ID ของตัวเอง** — ใช้ ID ของหน้าอื่นจะ login ได้แต่
-  `getIDToken()` คืน `null` (ทุก request โดนปฏิเสธ) · LIFF app ทุกตัวต้องอยู่ใต้ LINE Login channel เดียวกัน
+- `config.js` — `MY_LIFF_ID` (ตัวเดียวใช้ทั้ง 3 หน้า · `ADMIN_LIFF_ID` และ `HISTORY_LIFF_ID` ชี้มาที่ `MY_LIFF_ID`), `GAS_API_URL`, `WORKER_API_URL`
+  Endpoint URL ของ `MY_LIFF_ID` ใน LINE Console ต้องตั้งเป็นหน้าหลักสุด (`https://fast-ticket-app.darkness7256.workers.dev/`) และเปิด scopes `openid` + `profile`
+  · `index.html` จะส่งต่อ `/history.html` และ `/admin.html` จาก `location.pathname` / `liff.state` ให้อัตโนมัติ
+  · หน้า Admin ขอแลกบัตรผ่าน 8 ชม. (`createSession` → `ft1.` token เซ็นด้วย `SESSION_SECRET` บน Worker) เพื่อลดการเด้งล็อกอิน LINE ซ้ำทุกชั่วโมง โดย Worker ยังอ่าน `USER.Role` สดจาก DB ทุกคำขอ
 - `common.js` — `$`, `ftCallBackend`, `escapeHtml`, `stripEmoji`, `cleanCategory`,
   `parseT`, `timeAgo`, `fmtDur`, `mean`, `icon`, `ftHydrateIcons`, `FT_ICONS`
 
@@ -341,7 +345,10 @@ SVG `preserveAspectRatio` แบบ meet จะย่อ **ทั้งภาพ
 | `.app-w` (max-width 640px) ใน `index.html` | ฟอร์มออกแบบมาสำหรับมือถือ ปล่อยเต็มจอ 1920px จะอ่านยากมาก |
 | `.main-scroll { scrollbar-gutter: stable both-edges }` | scrollbar กินความกว้างข้างเดียว ทำให้ฟอร์มเยื้องจากแถบปุ่ม ~7px |
 | `h-[100dvh]` | กัน browser chrome ของมือถือกินพื้นที่ |
-| หน้า admin ธีมขาว minimal (2026-10-22) | สีพื้น/เส้น/เงา/ตัวอักษรรอง เป็น token บน `.viz-root` ใน `admin.html` (`--page`, `--line`, `--shadow-card`, `--ink-muted` ≥4.5:1) — ปรับที่เดียว · ฟอนต์ IBM Plex Sans Thai เฉพาะ admin · สีสถานะ `--st-*` และ ramp แผนที่ `--seq-*` ผ่าน validator แล้ว ห้ามเปลี่ยนตามอารมณ์ · คอนเทนเนอร์หน้าใช้ `flex gap` ไม่ใช่ `space-y` (space-y เว้นที่ให้แถบเตือนที่ซ่อนอยู่) |
+| หน้า admin ธีมขาว minimal (2026-10-22) | สีพื้น/เส้น/เงา/ตัวอักษรรอง เป็น token บน `.viz-root` ใน `admin.html` (`--page`, `--line`, `--shadow-card`, `--ink-muted` ≥4.5:1) — ปรับที่เดียว · ฟอนต์ IBM Plex Sans Thai ใช้ทุกหน้า (ดูแถวถัดไป) · สีสถานะ `--st-*` และ ramp แผนที่ `--seq-*` ผ่าน validator แล้ว ห้ามเปลี่ยนตามอารมณ์ · คอนเทนเนอร์หน้าใช้ `flex gap` ไม่ใช่ `space-y` (space-y เว้นที่ให้แถบเตือนที่ซ่อนอยู่) |
+| ระบบออกแบบกลาง 3 หน้า (2026-12-06) | `theme.js` ฉีด `<style id="ft-design-system">` (ห่อ IIFE — ห้ามเพิ่มตัวแปร global): token `--ft-page/--ft-surface/--ft-line/--ft-ink*` ตามกฎ 60-30-10 (พื้นหลัง 60% · การ์ด `.ft-card` / ช่อง `.ft-input` 30% · สี brand 10% เฉพาะปุ่มหลัก/ที่เลือก) + `:focus-visible` + `prefers-reduced-motion` · `index.html`/`history.html`/`admin.html` ใช้ฟอนต์ IBM Plex Sans Thai (Sarabun สำรอง) · ข้อความรองใช้ `text-slate-500` ขึ้นไป (≥4.5:1) ห้ามใช้ `text-slate-400` กับข้อความที่ต้องอ่าน · modal/toast ชั้น z: toast 200 · confirm 210 · หน้าเต็มจอใน index = `z-50` (ห้ามใช้ `z-[100]`) |
+| ปุ่มเลือกหมวดหมู่ (`#categoryQuickGrid`) | ปุ่ม 1-tap ใน `index.html` สร้างจาก option ของ `<select id="category">` (ซ่อนแบบ `sr-only` แต่ยังเป็นแหล่งความจริงเดียว) — `renderCategoryQuickGrid()` เรียกหลัง `applyMasterData`, `syncCategoryTiles()` เรียกหลัง `restoreDraft`/`form.reset()`/เปลี่ยนค่า · ห้ามเอา `<select>` ออก — `form.reset()`, ร่างที่จำไว้ และ payload พึ่งมัน |
+| แถบเมนูล่างมือถือของ admin | `#tabBar` เป็น `flex` + ปุ่ม `flex-1` (ไม่ใช่ `grid-cols-N`) — IT ที่ถูกซ่อนเมนูผู้ใช้จึงไม่เหลือช่องว่าง · เพิ่มเมนูใหม่ต้องใส่ทั้ง sidebar และ `#tabBar` เหมือนเดิม |
 | board column `md:max-w-none` | ถ้าไม่ปลด `max-w` ที่ `md` มันจะทับ `md:w-[320px]` ทำให้เดสก์ท็อปเลื่อนแนวนอนโดยไม่จำเป็น |
 
 **กับดัก:** ใน `index.html` มีจุดที่ JS เขียนทับ `btn.className` ทั้งก้อน — string ในนั้น
@@ -362,7 +369,7 @@ SVG `preserveAspectRatio` แบบ meet จะย่อ **ทั้งภาพ
 - Live: <https://fast-ticket-app.darkness7256.workers.dev/>
 - config ของ Worker หน้าเว็บ (`fast-ticket-app`) อยู่ **นอก repo** · ของ API อยู่ที่ `worker/wrangler.jsonc`
 - Script Properties ที่ GAS ต้องมี: `LIFF_CHANNEL_ID` (Channel ID ของ LINE Login
-  channel ไม่ใช่ LIFF ID เต็ม) · `CHANNEL_ACCESS_TOKEN` (เฉพาะตอนตั้ง rich menu)
+  channel ไม่ใช่ LIFF ID เต็ม) · `SUPABASE_URL` · `SUPABASE_SERVICE_ROLE_KEY` (สำหรับอัปโหลด/ลบไฟล์ใน Supabase Storage bucket `fast-ticket-files`) · `CHANNEL_ACCESS_TOKEN` (เฉพาะตอนตั้ง rich menu)
 
 **เช็คว่า backend ยัง deploy ถูกตัวไหม:**
 

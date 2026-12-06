@@ -1,6 +1,6 @@
 # FAST TICKET — สถานะปัจจุบัน / งานค้าง
 
-> อัปเดตล่าสุด: 2026-11-10
+> อัปเดตล่าสุด: 2026-12-06
 > ไฟล์นี้ sync ข้ามเครื่องผ่าน git — รัน `git pull` ก่อนเริ่มทุกครั้ง
 
 ## วิธีทำงานข้ามเครื่อง (PC ↔ laptop) — สำคัญ
@@ -12,12 +12,27 @@
 
 ---
 
-## Deploy: ครบแล้ว (ตรวจ 2026-11-10)
-- [x] SQL `2026-11-02-ticket-phone.sql` · GAS (รวม `Template.html` ใบแจ้งซ่อม A4) · Worker `fast-ticket-backend`
-- [x] `DEMO` บน fast-ticket-app ตรงกับ repo ทุกไฟล์ · Worker เก่า `fast-ticket-api` ลบแล้ว
+## ⚠️ ค้าง deploy (งาน 2026-12-06 — ทำในเครื่องแล้ว ยังไม่ได้ขึ้นของจริง)
+- [ ] **ลากโฟลเดอร์ `DEMO/` (9 ไฟล์) อัปขึ้น `fast-ticket-app`** — หน้าตาใหม่ทั้ง 3 หน้า + ประตูเข้า Admin + LIFF App ตัวเดียว + ดูตัวอย่าง PDF ผ่าน PDF.js
+- [ ] **คัดลอก `gas/*.gs` (ยกเว้น `Code.gs`) + Deploy → New version** — ย้ายที่เก็บ PDF/รูปจาก Google Drive ไป Supabase Storage
+      (ต้องตั้ง Script Properties: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` · bucket `fast-ticket-files` แบบ Public)
+- [ ] **`cd worker` → `npm install` → `npx wrangler secret put SESSION_SECRET` → `npx wrangler deploy`** — เปิดบัตรผ่านระบบ 8 ชม. (`createSession`)
+- [ ] ตั้ง Endpoint URL ของ `MY_LIFF_ID` (`2010392375-KFCzC8ai`) เป็น `https://fast-ticket-app.darkness7256.workers.dev/` และเปิด scope `openid` + `profile`
+
+## ✅ deploy แล้ว (งาน 2026-11-02 ถึง 11-03)
+- [x] Deploy ครบถึง 2026-11-10: SQL `2026-11-02-ticket-phone.sql` · GAS (รวม `Template.html` ใบแจ้งซ่อม A4) · Worker `fast-ticket-backend` · `DEMO` ตรงกับ repo · ลบ Worker เก่า `fast-ticket-api` แล้ว
 - [ ] ทดสอบจริงในแอป LINE: แจ้งซ่อมพร้อมรูป 1 ใบ → PDF ต้องมีรูปขวากล่องอาการ และเป็นหน้าเดียว
 
-## สถานะ: ใช้งานได้ครบ (2026-11-08)
+## สถานะ: ใช้งานได้ครบ (2026-12-06)
+
+**งานล่าสุด (2026-12-06)**
+- **ออกแบบ UX/UI ใหม่ทั้ง 3 หน้า** — ระบบออกแบบกลางใน `theme.js` (กฎ 60-30-10 · `.ft-card` · `.ft-input` · focus-visible · reduced-motion) ·
+  ฟอนต์ IBM Plex Sans Thai ทุกหน้า · ฟอร์มแจ้งซ่อมแบ่ง 2 การ์ด + **ปุ่มเลือกหมวดหมู่แตะครั้งเดียว** · หน้าประวัติมีจุดสี+ไอคอนบอกสถานะ ·
+  แถบเมนูล่างของ admin เป็น flex (IT ไม่มีช่องว่าง) · แก้ตัวอักษรจางที่ไม่ผ่านเกณฑ์อ่านชัด
+- **ประตูเข้า Admin** (`#adminAuthGate`) — ไม่เห็นคอนโซลจนยืนยันสิทธิ์ IT/Admin · บัญชีทั่วไปเห็นหน้า "ไม่มีสิทธิ์" พร้อม LINE User ID ให้คัดลอก
+- **LIFF App ตัวเดียว** (`MY_LIFF_ID`) ใช้ทั้ง 3 หน้า + บัตรผ่านระบบ 8 ชม. (Worker เซ็น HMAC-SHA256 · อ่านบทบาทสดจาก DB ทุกคำขอ) + ปุ่มออกจากระบบ
+- **ย้ายไฟล์ PDF/รูปแนบ จาก Google Drive → Supabase Storage** (ตั๋วเก่ายังเปิดจาก Drive ได้) · ดูตัวอย่าง PDF ด้วย PDF.js ทุกอุปกรณ์
+- ทดสอบ: GAS `115/115` · Worker `104/104` (PGlite ใน `tests/`)
 
 **ผู้ใช้ทั่วไป (LINE)**
 - แจ้งซ่อม → สร้างใบแจ้งซ่อม PDF (A4 หน้าเดียว: โลโก้กรมสรรพสามิต, เลข TK + QR ติดตาม, รูปอาการเสีย,
@@ -42,14 +57,14 @@
   ตั๋วจำสาขาและส่วนที่แจ้ง (`TICKET.Branch_ID`, `TICKET.Dept_ID`)
 - Backend: แยกเป็น 5 ไฟล์ตาม Clean Architecture (Router / UseCases / Repositories / Infrastructure / Entities)
 - **Backend ทางใหม่ (2026-11-02):** Cloudflare Worker `fast-ticket-backend` (`worker/`) ต่อ DB ผ่าน Hyperdrive —
-  คำสั่งอ่าน/เขียน DB ทั้งหมด · GAS เหลือ สร้าง PDF / แจ้งซ่อม (รูปลง Drive) / ลบ PDF ร่าง ·
-  ถอยกลับ = `WORKER_API_URL = ""` ใน `DEMO/config.js` · ทดสอบ `tests/` (GAS 111) + `tests/?target=worker` (96)
+  คำสั่งอ่าน/เขียน DB ทั้งหมด · GAS เหลือ สร้าง PDF / แจ้งซ่อม (รูปลง Supabase Storage) / ลบ PDF ร่าง ·
+  ถอยกลับ = `WORKER_API_URL = ""` ใน `DEMO/config.js` · ทดสอบ `tests/` (GAS 115) + `tests/?target=worker` (104)
 
 - ผังหน่วยงาน: ภาค 9 → พื้นที่ → สาขา (dropdown เรียงตามผัง ชื่อสาขาย่อ · เลือกตัวสำนักงานพื้นที่ได้ทุกจังหวัด)
 - ความเร็ว: connection เดียว/request · แคชผลอ่านใน CacheService · หน้าประวัติโชว์ข้อมูลที่จำไว้ก่อน · timeout + ลองซ้ำ
 - แบ่งหน้าที่ DB (2026-10-12): ตารางงาน (ทีละ 20 ต่อคอลัมน์) · ประวัติการแจ้งซ่อม · ผู้ใช้งาน — โหลดหน้าถัดไปรอไว้ ·
   แดชบอร์ดสรุปใน SQL · แต่ละเมนูโหลดเฉพาะตอนเปิดดู
-- UI: ธีมสีกลาง (`theme.js`) · ไอคอน outline · toast/dialog · skeleton ระหว่างโหลด
+- UI: ระบบออกแบบกลาง (`theme.js`) · ไอคอน Lucide outline · toast/dialog · skeleton ระหว่างโหลด
 - เอกสาร: `docs/` (CRUD, Data Dictionary + ERD) · ไฟล์ส่งงานรายวิชาอยู่ `deliverables/` (ไม่ขึ้น git)
 
 ---

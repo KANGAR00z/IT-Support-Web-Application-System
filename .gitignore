@@ -25,3 +25,6 @@ node_modules/
 
 # ไฟล์ส่งงานรายวิชา (มีชื่อ/รหัสนักศึกษา) — repo เป็น public จึงเก็บไว้ในเครื่องเท่านั้น
 deliverables/
+
+# Claude Code local settings (machine-specific, not for repo)
+.claude/
