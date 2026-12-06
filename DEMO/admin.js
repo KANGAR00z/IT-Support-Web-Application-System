@@ -44,7 +44,7 @@ const IS_TOUCH = window.matchMedia('(hover: none)').matches;
 const VIEWS = {
   dashboard: { title:'แดชบอร์ด (Dashboard)', short:'แดชบอร์ด', sub:'ภาพรวมงานแจ้งซ่อม · คำนวณจากตั๋วทั้งหมด' },
   board:     { title:'ตารางงาน IT Support (Task Board)', short:'ตารางงาน',
-               sub: IS_TOUCH ? 'แตะการ์ดเพื่อดูรายละเอียด · ปัดซ้าย-ขวาเพื่อดูคอลัมน์อื่น'
+               sub: IS_TOUCH ? 'แตะการ์ดเพื่อดูรายละเอียด · เลือกแท็บสถานะด้านบนเพื่อสลับคอลัมน์'
                              : 'ลากการ์ดเพื่อเปลี่ยนสถานะ · คลิกการ์ดเพื่อดูรายละเอียด' },
   kb:        { title:'ประวัติการแจ้งซ่อม', short:'ประวัติการแจ้งซ่อม', sub:'รวมประวัติและวิธีแก้ไขปัญหาจากตั๋วที่ปิดงานแล้ว' },
   users:     { title:'ผู้ใช้งาน (Users)', short:'ผู้ใช้งาน', sub:'จัดการบัญชีผู้ใช้งานและสิทธิ์การเข้าถึงระบบทั้งหมด' },
@@ -142,12 +142,26 @@ function isAdminUser() {
 
 const callBackend = (action, data) => ftCallBackend(action, data);
 
-// LIFF init เป็น async แต่ switchView() วาดหน้าทันทีและสั่งโหลดข้อมูลของหน้านั้นเลย
-// ถ้าไม่รอ liff.init() ให้เสร็จก่อน getIDToken() จะคืน null -> backend ปฏิเสธ -> ขึ้นหน้า "ยังไม่ได้เข้าสู่ระบบ"
-// ทั้งที่ login อยู่แท้ๆ · ทุก loadX() จึงต้อง await ตัวนี้ก่อนยิง backend
-// ค่า false = กำลังเด้งไปหน้า login (หน้านี้กำลังถูกทิ้ง) -> loadX() หยุด ไม่ต้องยิง backend
-let liffReady = Promise.resolve(true);
-let liffError = '';   // สาเหตุที่ login LINE ไม่ผ่าน — โชว์บนจอ เพราะในแอป LINE เปิด console ไม่ได้
+// ประตูตรวจสอบสิทธิ์เจ้าหน้าที่ (Admin Auth Gate):
+// ซ่อนคอนโซลไว้จนกว่าจะยืนยันตัวตนและบทบาท IT/Admin จาก backend (getMyProfile) สำเร็จ
+// 5 สถานะ: 'checking' (กำลังตรวจ) | 'guest' (รอเข้าสู่ระบบ) | 'forbidden' (ไม่มีสิทธิ์)
+//          'error' (เชื่อมต่อไม่ได้) | 'authorized' (ผ่านสิทธิ์และเปิดคอนโซลแล้ว)
+let liffReady = Promise.resolve(false);
+let liffError = '';            // สาเหตุที่เชื่อมต่อ LINE ไม่ผ่าน — โชว์บนจอ เพราะในแอป LINE เปิด console ไม่ได้
+let authGateState = 'checking';
+let authAuthorized = false;    // true เฉพาะหลัง backend ยืนยันสิทธิ์ IT หรือ Admin แล้วเท่านั้น
+let adminLiffInited = false;   // true เมื่อ liff.init() ผ่านแล้ว (กันเรียกซ้ำเมื่อกด "ลองใหม่")
+let authCheckSeq = 0;          // เลขลำดับรอบตรวจสิทธิ์ (กันคำตอบเก่าที่มาช้าทับสถานะล่าสุด)
+
+// โลโก้ LINE แบบ SVG สำหรับปุ่ม LINE Login สีเขียว (#06C755)
+const LINE_LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" class="w-5 h-5 shrink-0"><path d="M19.365 9.863c.349 0 .63.285.63.631 0 .345-.281.63-.63.63H17.61v1.125h1.755c.349 0 .63.283.63.63 0 .344-.281.629-.63.629h-2.386c-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63h2.386c.346 0 .627.285.627.63 0 .349-.281.63-.63.63H17.61v1.125h1.755zm-3.855 3.016c0 .27-.174.51-.432.596-.064.021-.133.031-.199.031-.211 0-.391-.09-.51-.25l-2.443-3.317v2.94c0 .344-.279.629-.631.629-.346 0-.626-.285-.626-.629V8.108c0-.27.173-.51.43-.595.06-.023.136-.033.194-.033.195 0 .375.104.495.254l2.462 3.33V8.108c0-.345.282-.63.63-.63.345 0 .63.285.63.63v4.771zm-5.741 0c0 .344-.282.629-.631.629-.345 0-.627-.285-.627-.629V8.108c0-.345.282-.63.63-.63.346 0 .628.285.628.63v4.771zm-2.466.629H4.917c-.345 0-.63-.285-.63-.629V8.108c0-.345.285-.63.63-.63.348 0 .63.285.63.63v4.141h1.756c.348 0 .629.283.629.63 0 .344-.282.629-.629.629M24 10.314C24 4.943 18.615.572 12 .572S0 4.943 0 10.314c0 4.811 4.27 8.842 10.035 9.608.391.082.923.258 1.058.59.12.301.079.766.038 1.08l-.164 1.02c-.045.301-.24 1.186 1.049.645 1.291-.539 6.916-4.078 9.436-6.975C23.176 14.393 24 12.458 24 10.314"/></svg>';
+
+// คืน LIFF ID ของระบบ (ใช้ MY_LIFF_ID เป็นหลัก รองรับ fallback เป็น ADMIN_LIFF_ID)
+function getAdminLiffId() {
+  return (typeof MY_LIFF_ID !== 'undefined' && MY_LIFF_ID)
+    ? MY_LIFF_ID
+    : (typeof ADMIN_LIFF_ID !== 'undefined' ? ADMIN_LIFF_ID : '');
+}
 
 /* ---------- หน้าสถานะ "โหลดไม่สำเร็จ" (แทนข้อมูลตัวอย่างเดิม) ----------
    โหลดหน้าไหนไม่สำเร็จ = ซ่อนเนื้อหาหน้านั้นทั้งหมด (รวมข้อมูลเก่า/แคช) แล้วโชว์ไอคอน + สาเหตุ + คำแนะนำ
@@ -411,7 +425,7 @@ function normalize(t) {
     acceptedAt: t.acceptedAt || null,
     closedAt: t.closedAt || null,
     pdfUrl: t.pdfUrl || '',
-    imageUrl: t.imageUrl || '',   // รูปอาการเสีย (Drive) — backend ก่อน 2026-11-02 ไม่ส่งมา
+    imageUrl: t.imageUrl || '',   // รูปอาการเสีย (Supabase Storage / Drive รุ่นเก่า) — backend ก่อน 2026-11-02 ไม่ส่งมา
     phone: t.phone || ''          // เบอร์ภายในตอนแจ้ง — ตั๋วเก่ามีแค่ในเอกสาร PDF
   };
 }
@@ -465,8 +479,8 @@ function render() {
     `;
     const list = colEl.querySelector('[data-drop]');
     if (!c.tickets.length) {
-      // แยกสองกรณีให้ชัด ไม่งั้นผู้ใช้จะนึกว่าระบบพังทั้งที่แค่กรองจนไม่เหลือ
-      list.innerHTML = `<div class="text-center text-xs text-slate-400 py-6">${
+      // แยกสองกรณีให้ชัด ไม่งั้นผู้ใช้จะนึกว่าระบบพังทั้งที่แค่กรองจนไม่เหลือ (ใช้ slate-500 ผ่านเกณฑ์อ่านชัด WCAG AA)
+      list.innerHTML = `<div class="text-center text-xs text-slate-500 py-6">${
         c.all ? 'ไม่มีงานที่ตรงกับตัวกรอง' : 'ยังไม่มีงานในคอลัมน์นี้'}</div>`;
     } else {
       c.tickets.forEach(t => list.appendChild(cardEl(t)));
@@ -651,7 +665,7 @@ function cardEl(t) {
         ${isOld ? `<span class="tk-age shrink-0 text-[11px] font-semibold px-1.5 py-0.5 rounded bg-red-100 text-red-700">ค้าง ${Math.floor(ageDays)} วัน</span>` : ''}
       </span>
       <span class="inline-flex items-center gap-1 shrink-0">
-        ${t.imageUrl ? `<span class="text-slate-400" title="มีรูปแนบ">${icon('camera', 'w-3.5 h-3.5')}</span>` : ''}
+        ${t.imageUrl ? `<span class="text-slate-500" title="มีรูปแนบ">${icon('camera', 'w-3.5 h-3.5')}</span>` : ''}
         ${t.category ? `<span class="tk-cat text-xs px-2 py-0.5 rounded-full ${catColor(t.category)}">${escapeHtml(t.category)}</span>` : ''}
         ${isAdminUser() ? `<button data-act="cancel" class="tk-del text-slate-400 hover:text-red-600 p-1 -m-1 rounded" title="ยกเลิกงาน" aria-label="ยกเลิกงาน ${escapeHtml(t.code)}">${icon('trash-2', 'w-3.5 h-3.5')}</button>` : ''}
       </span>
@@ -664,7 +678,7 @@ function cardEl(t) {
       </span>
       ${action}
     </div>
-    ${timeLine ? `<div class="tk-time text-xs text-slate-400 mt-1.5 inline-flex items-center gap-1">${icon('clock', 'w-3.5 h-3.5')}${timeLine}</div>` : ''}
+    ${timeLine ? `<div class="tk-time text-xs text-slate-500 mt-1.5 inline-flex items-center gap-1">${icon('clock', 'w-3.5 h-3.5')}${timeLine}</div>` : ''}
   `;
 
   el.addEventListener('dragstart', (e) => {
@@ -947,27 +961,38 @@ function setStaffUI() {
     avatar.innerHTML = '';
     avatar.innerText = '?';
   }
+  // แสดงปุ่มออกจากระบบบนแถบด้านบนเฉพาะตอนที่มีบัญชีหรือบัตรผ่านระบบเข้าใช้งานอยู่
+  $('logoutBtn')?.classList.toggle('hidden', !(currentStaffId || ftGetSession()));
 }
 
 // ---------- ดึงข้อมูลบัญชีจาก DB (ชื่อจริง, ตำแหน่ง, สังกัด) ----------
-// เรียกหลัง LIFF login สำเร็จ — ข้อมูลนี้แทบไม่เปลี่ยน จึงแคชไว้ใน localStorage
-// ถ้าดึงไม่ได้ก็ไม่เป็นไร แค่แสดง LINE displayName แทน
+// ใช้เมื่อกดรีเฟรชในหน้าตั้งค่า — ถ้าพบว่าถูกลดสิทธิ์ระหว่างใช้งานจะล็อกคอนโซลกลับไปหน้าไม่มีสิทธิ์ทันที
 async function loadMyProfile() {
   try {
-    const res = await callBackend('getMyProfile', {});
+    const res = await ftCallBackend('getMyProfile', {}, null, { noRelogin: true });
     if (res && res.status === 'success' && res.profile) {
+      const role = roleOf(res.profile.role);
+      if (role !== 'it' && role !== 'admin') {
+        lockShellForbidden('บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ (ผู้ใช้งานทั่วไป)', 'forbidden');
+        return;
+      }
       staffProfile = res.profile;
-      localStorage.setItem(PROFILE_KEY, JSON.stringify(staffProfile));
+      try { localStorage.setItem(PROFILE_KEY, JSON.stringify(staffProfile)); } catch (e) {}
       // อัปเดตชื่อที่ใช้จับคู่ "งานของฉัน" บนบอร์ดด้วย (ถ้า DB มีชื่อจริง)
       if (staffProfile.name) {
         currentStaff = staffProfile.name;
-        localStorage.setItem('ft_staff', currentStaff);
+        try { localStorage.setItem('ft_staff', currentStaff); } catch (e) {}
       }
       setStaffUI();
       refreshIdentityDependentViews();
+    } else if (res && res.status === 'error') {
+      const kind = ftErrorKind(res);
+      if (kind === 'forbidden' || kind === 'noaccount') {
+        lockShellForbidden(res.message, kind);
+      }
     }
   } catch (e) {
-    // ไม่ fatal — แค่ topbar จะโชว์ LINE displayName แทนชื่อจริง
+    if (isAuthError(e)) setAuthExpired(true);
     console.warn('loadMyProfile:', e.message);
   }
 }
@@ -983,13 +1008,12 @@ function ensureLogin() {
 // ---------- PDF ----------
 function openPdf(t) {
   if (!t.pdfUrl) { ftToast('ตั๋วนี้ยังไม่มีไฟล์เอกสาร', 'info'); return; }
-  const preview = t.pdfUrl.replace('/view?usp=drivesdk','/preview').replace('/view','/preview');
   $('pdfTitle').innerText = 'บันทึกข้อความ · ' + t.code;
-  $('pdfFrame').src = preview;
+  ftShowPdf($('pdfFrame'), t.pdfUrl);
   $('pdfOpen').href = t.pdfUrl;
   $('pdfModal').classList.remove('hidden');
 }
-function closePdf(){ $('pdfModal').classList.add('hidden'); $('pdfFrame').src=''; }
+function closePdf(){ $('pdfModal').classList.add('hidden'); ftClearPdf($('pdfFrame')); }
 
 // ---------- ปิดงาน + บันทึกวิธีแก้ไข (ผูกกับ Knowledge Base) ----------
 function requestClose(id) {
@@ -1540,7 +1564,7 @@ function renderKB() {
     const active = kbCatFilter === key;
     return `<button data-cat="${escapeHtml(key)}" class="px-2.5 py-1 rounded-full border transition-colors ${
       active ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-    }">${escapeHtml(label)} <span class="tabular-nums ${active ? 'opacity-80' : 'text-slate-400'}">${n}</span></button>`;
+    }">${escapeHtml(label)} <span class="tabular-nums ${active ? 'opacity-90' : 'text-slate-500'}">${n}</span></button>`;
   }).join('');
   $('kbCatChips').querySelectorAll('button').forEach(b =>
     b.addEventListener('click', () => {
@@ -1897,6 +1921,7 @@ function renderSettings() {
   // แถวที่เป็นตัวสำนักงานเอง (ชื่อสาขา = ชื่อหน่วยงาน เช่น ภาค 9 / สำนักงานพื้นที่) ไม่ใช่สาขา — บอกให้ชัด ไม่โชว์ชื่อซ้ำ
   // คำเดียวกับเมนูข้อมูลหลัก ("ตัวสำนักงาน (ไม่ใช่สาขา)")
   const branchText = !sp.branch ? '' : sp.branch === sp.office ? 'ตัวสำนักงาน (ไม่ใช่สาขา)' : ftShortOrg(sp.branch);
+  const activeSess = ftGetSession();
   const rows = [
     ['ตำแหน่ง', sp.position],
     ['บทบาทในระบบ', role ? `${ROLES[role].label} — ${ROLE_CAN[role]}` : ''],
@@ -1904,6 +1929,7 @@ function renderSettings() {
     ['สาขา', branchText],
     ['ส่วน', sp.department],
     ['จังหวัด', sp.province],
+    ['บัตรผ่านระบบ', activeSess ? `ใช้งานได้ถึง ${ftDate(new Date(activeSess.expiresAt).toISOString())} (8 ชม.)` : 'ใช้เซสชัน LINE ปกติ'],
   ];
   const loading = !staffProfile;   // getMyProfile ยังไม่ตอบ (หรือดึงไม่ได้) — มีแค่ชื่อจาก LINE
   box.innerHTML = `
@@ -1933,21 +1959,256 @@ function renderSettings() {
     </dl>
     <!-- USER ถูกเขียนทับด้วยค่าล่าสุดที่กรอกตอนแจ้งซ่อม (upsertReporter_) · บทบาทเปลี่ยนได้ที่เมนูผู้ใช้งานโดยแอดมินเท่านั้น -->
     <div class="text-xs mt-2" style="color:var(--ink-muted)">ชื่อ ตำแหน่ง สาขา และส่วน มาจากข้อมูลที่กรอกในฟอร์มแจ้งซ่อมครั้งล่าสุด · บทบาทเปลี่ยนได้โดยแอดมินเท่านั้น</div>
-    <button id="settingsLogoutBtn" class="mt-3 px-3 py-1.5 rounded-lg text-sm font-medium border border-slate-300 text-slate-600 hover:bg-slate-50">ออกจากระบบ</button>
+    <button id="settingsLogoutBtn" class="mt-3 px-3.5 py-2 rounded-xl text-sm font-medium border border-red-200 text-red-600 bg-white hover:bg-red-50 inline-flex items-center gap-1.5 transition-colors">${icon('log-out', 'w-4 h-4')}ออกจากระบบ</button>
   `;
   $('settingsCopyIdBtn').addEventListener('click', () => ftCopy(currentStaffId, ' LINE User ID '));
   $('settingsLogoutBtn').addEventListener('click', doLogout);
 }
 
+// ล้างข้อมูลตัวตน บัตรผ่าน 8 ชม. และแคชทุกหน้าบนเครื่อง (ใช้ร่วมกันทั้งตอน Logout และสลับบัญชี)
+function clearLocalAuthState() {
+  ftClearSession();
+  try {
+    localStorage.removeItem('ft_staff');
+    localStorage.removeItem('ft_staff_id');
+    localStorage.removeItem('ft_staff_pic');
+    localStorage.removeItem(PROFILE_KEY);
+    localStorage.removeItem('ft_view');
+    sessionStorage.removeItem(FT_RELOGIN_KEY);
+  } catch (e) {}
+  clearViewCaches();   // ล้างแคชบอร์ด/แดชบอร์ด (ft_board_v3, ft_dash_v1) ห้ามค้างให้คนถัดไปเห็น
+  clearPageCache();
+  // รีเซ็ตสถานะในหน่วยความจำทั้งหมดและยกเลิกคำขอที่อาจค้างอยู่
+  authCheckSeq++;
+  boardSeq++; dashSeq++; usersSeq++; kbSeq++;
+  authAuthorized = false;
+  currentStaff = '';
+  currentStaffId = '';
+  staffPicUrl = '';
+  staffProfile = null;
+  liffError = '';
+  boardLoaded = false; dashLoaded = false; usersLoaded = false; kbLoaded = false; masterLoaded = false;
+  boardCols = null; tickets = []; boardCats = [];
+  dashData = null; users = []; kbArticles = []; kbCats = null;
+  masterData = emptyMaster();
+  Object.keys(viewErr).forEach(k => clearViewError(k));
+  setStale('board', false);
+  setStale('dashboard', false);
+  setAuthExpired(false);
+  closeTicket(); closePdf(); cancelClose(); cancelKbEdit(); closeMasterModal();
+  setStaffUI();
+  applyRoleUI();
+}
+
+// ล็อกคอนโซลกลับไปหน้าไม่มีสิทธิ์ (ใช้เมื่อตรวจพบว่าถูกลดสิทธิ์ระหว่างใช้งาน)
+function lockShellForbidden(reason, kind) {
+  ftClearSession();
+  clearViewCaches();
+  clearPageCache();
+  authAuthorized = false;
+  staffProfile = null;
+  try { localStorage.removeItem(PROFILE_KEY); } catch (e) {}
+  closeTicket(); closePdf(); cancelClose(); cancelKbEdit(); closeMasterModal();
+  setAuthGateState('forbidden', { reason, kind: kind || 'forbidden' });
+}
+
+// ออกจากระบบเต็มรูปแบบ: ถามยืนยัน -> ล้างบัตรผ่าน/แคชทั้งหมด -> logout LINE -> กลับสู่การ์ด Login (ไม่เด้งไป LINE อัตโนมัติ)
 async function doLogout() {
-  if (!(await ftConfirm('ออกจากระบบ LINE บนเบราว์เซอร์นี้?', { title: 'ออกจากระบบ', confirmText: 'ออกจากระบบ', icon: 'lock' }))) return;
-  localStorage.removeItem('ft_staff');
-  localStorage.removeItem('ft_staff_id');
-  localStorage.removeItem('ft_staff_pic');
-  localStorage.removeItem(PROFILE_KEY);
-  clearViewCaches();   // บอร์ด/แดชบอร์ดที่แคชไว้เป็นข้อมูลของหน่วยงาน ห้ามค้างให้คนถัดไปเห็น
+  if (!(await ftConfirm('ออกจากระบบและล้างข้อมูลแคชบนเบราว์เซอร์นี้?', { title: 'ออกจากระบบ', confirmText: 'ออกจากระบบ', icon: 'log-out', danger: true }))) return;
+  clearLocalAuthState();
   try { if (typeof liff !== 'undefined' && liff.isLoggedIn && liff.isLoggedIn()) liff.logout(); } catch (e) { /* ไม่ต้องบล็อกถ้า logout ฝั่ง LIFF พัง */ }
-  location.reload();
+  setAuthGateState('guest');
+  ftToast('ออกจากระบบแล้ว', 'info');
+}
+
+// สลับบัญชีจากหน้าไม่มีสิทธิ์ (forbidden): ล้างเซสชันและแคชแล้วกลับการ์ด Login ทันทีโดยไม่ถามยืนยันซ้ำ
+function switchAccountFromGate() {
+  clearLocalAuthState();
+  try { if (typeof liff !== 'undefined' && liff.isLoggedIn && liff.isLoggedIn()) liff.logout(); } catch (e) {}
+  setAuthGateState('guest');
+}
+
+// กดปุ่ม "เข้าสู่ระบบด้วย LINE" บนการ์ด Login (หรือ "เข้าสู่ระบบใหม่" จากหน้า error)
+async function startLineLogin() {
+  if (typeof liff === 'undefined' || !liff.login) {
+    ftToast('โหลด LINE SDK ไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ', 'error');
+    return;
+  }
+  const btn = $('adminLoginBtn') || $('adminReloginBtn');
+  if (btn) btn.disabled = true;
+  try {
+    // เผื่อกรณียังไม่เคย init LIFF (เช่น เคยเข้าผ่านบัตรผ่าน 8 ชม. ตอน LIFF สะดุดแล้วกดออกจากระบบ)
+    const adminLiffId = getAdminLiffId();
+    if (!adminLiffInited && adminLiffId) {
+      await liff.init({ liffId: adminLiffId });
+      adminLiffInited = true;
+    }
+    ftClearSession();
+    try { sessionStorage.removeItem(FT_RELOGIN_KEY); } catch (_) {}
+    if (liff.isLoggedIn && liff.isLoggedIn()) liff.logout();
+    if (liff.isInClient && liff.isInClient()) {
+      location.reload();
+    } else {
+      liff.login({ redirectUri: location.href });
+    }
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    setAuthGateState('error', { error: ftErr((e && e.message) || 'เปิดหน้าเข้าสู่ระบบ LINE ไม่สำเร็จ', 'liff') });
+  }
+}
+
+// ควบคุมการแสดงผลประตูเข้าสู่ระบบทั้ง 5 สถานะ:
+// 'checking' | 'guest' | 'forbidden' | 'error' | 'authorized'
+function setAuthGateState(state, opts) {
+  opts = opts || {};
+  authGateState = state;
+  const gate = $('adminAuthGate');
+  const shell = $('adminShell');
+  const body = $('adminAuthBody');
+
+  if (state === 'authorized') {
+    if (gate) gate.classList.add('hidden');
+    if (shell) shell.classList.remove('hidden');
+    return;
+  }
+
+  // ทุกสถานะที่ไม่ใช่ authorized ต้องซ่อนคอนโซลเจ้าหน้าที่ไว้เสมอ ห้ามหลุดเห็นข้อมูลภายใน
+  if (shell) shell.classList.add('hidden');
+  if (gate) gate.classList.remove('hidden');
+  if (!body) return;
+
+  if (state === 'checking') {
+    body.innerHTML = `
+      <div class="py-6 flex flex-col items-center text-center" role="status">
+        <span class="w-12 h-12 rounded-full bg-brand-50 text-brand-600 flex items-center justify-center">
+          ${icon('loader-circle', 'w-6 h-6 animate-spin')}
+        </span>
+        <p class="mt-4 text-sm font-medium" style="color:var(--ink)">กำลังตรวจสอบสิทธิ์การเข้าใช้งาน...</p>
+        <p class="mt-1 text-xs" style="color:var(--ink-muted)">กรุณารอสักครู่</p>
+      </div>`;
+    return;
+  }
+
+  if (state === 'guest') {
+    body.innerHTML = `
+      <div class="flex flex-col">
+        ${opts.notice ? `
+          <div class="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800 flex items-start gap-2">
+            ${icon('clock', 'w-4 h-4 mt-0.5 text-amber-600')}
+            <span class="leading-relaxed">${escapeHtml(opts.notice)}</span>
+          </div>` : ''}
+        <button id="adminLoginBtn" type="button"
+                class="btn-line-login w-full min-h-[48px] px-4 py-3 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-2.5 shadow-sm">
+          ${LINE_LOGO_SVG}
+          <span>เข้าสู่ระบบด้วย LINE</span>
+        </button>
+        <p class="mt-3.5 text-center text-xs leading-relaxed" style="color:var(--ink-muted)">
+          สำหรับเจ้าหน้าที่ IT และผู้ดูแลระบบเท่านั้น · จดจำการเข้าสู่ระบบ 8 ชั่วโมง
+        </p>
+        <div class="mt-6 pt-4 border-t text-center text-xs" style="border-color:var(--line);color:var(--ink-muted)">
+          ต้องการแจ้งซ่อมอุปกรณ์?
+          <a href="index.html" class="ml-1 font-semibold text-brand-600 hover:text-brand-700 hover:underline inline-flex items-center gap-1">
+            ไปหน้าแจ้งซ่อม${icon('arrow-right', 'w-3.5 h-3.5')}
+          </a>
+        </div>
+      </div>`;
+    $('adminLoginBtn')?.addEventListener('click', startLineLogin);
+    return;
+  }
+
+  if (state === 'forbidden') {
+    const displayName = currentStaff || 'ผู้ใช้ LINE';
+    const isNoAccount = opts.kind === 'noaccount';
+    const avatarHtml = staffPicUrl
+      ? `<img src="${escapeHtml(staffPicUrl)}" alt="" class="w-7 h-7 rounded-full object-cover shrink-0">`
+      : `<span class="w-7 h-7 rounded-full bg-slate-200 text-slate-700 text-xs font-semibold flex items-center justify-center shrink-0">${escapeHtml(displayName.trim().charAt(0) || '?')}</span>`;
+    const reasonText = opts.reason || 'บัญชีนี้ไม่มีสิทธิ์เข้าใช้งานคอนโซลเจ้าหน้าที่';
+    const guidanceText = isNoAccount
+      ? 'ยังไม่มีบัญชีนี้ในระบบ — แจ้งซ่อมผ่านหน้าแจ้งซ่อมอย่างน้อย 1 ครั้ง หรือส่ง LINE User ID ด้านล่างให้แอดมินเพิ่มสิทธิ์'
+      : 'หากคุณเป็นเจ้าหน้าที่ IT กรุณาส่ง LINE User ID ด้านล่างให้ผู้ดูแลระบบตั้งค่าบทบาท';
+
+    body.innerHTML = `
+      <div class="flex flex-col items-center text-center" role="alert">
+        <span class="w-14 h-14 rounded-full bg-red-50 text-red-600 ring-8 ring-red-50/70 flex items-center justify-center">
+          ${icon('shield-alert', 'w-7 h-7')}
+        </span>
+        <h2 class="mt-4 text-base font-semibold" style="color:var(--ink)">บัญชีนี้ไม่มีสิทธิ์เข้าถึงหน้าเจ้าหน้าที่ IT</h2>
+        <div class="mt-2.5 inline-flex items-center gap-2 max-w-full px-3 py-1.5 rounded-full border bg-slate-50" style="border-color:var(--line)">
+          ${avatarHtml}
+          <span class="text-xs font-medium truncate" style="color:var(--ink)">${escapeHtml(displayName)}</span>
+        </div>
+        <p class="mt-3 text-xs font-medium text-red-600 break-words">${escapeHtml(reasonText)}</p>
+        <p class="mt-1.5 text-xs leading-relaxed" style="color:var(--ink-muted)">${escapeHtml(guidanceText)}</p>
+        ${currentStaffId ? `
+          <div class="mt-4 w-full rounded-xl border bg-slate-50 px-3.5 py-2.5 text-left" style="border-color:var(--line)">
+            <div class="text-[11px] font-medium" style="color:var(--ink-muted)">LINE User ID</div>
+            <div class="mt-1 flex items-center justify-between gap-2">
+              <code class="text-xs font-mono break-all" style="color:var(--ink)">${escapeHtml(currentStaffId)}</code>
+              <button id="adminCopyIdBtn" type="button"
+                      class="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border bg-white hover:bg-slate-100 text-xs font-medium text-slate-600 transition-colors"
+                      style="border-color:var(--line-strong)">
+                ${icon('copy', 'w-3.5 h-3.5')}คัดลอก
+              </button>
+            </div>
+          </div>` : ''}
+        <div class="mt-5 w-full flex flex-col gap-2.5">
+          <a href="index.html"
+             class="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors">
+            ${icon('wrench', 'w-4 h-4')}ไปหน้าแจ้งซ่อม
+          </a>
+          <button id="adminSwitchAccountBtn" type="button"
+                  class="w-full min-h-[44px] px-4 py-2.5 rounded-xl border bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors"
+                  style="border-color:var(--line-strong)">
+            ${icon('log-out', 'w-4 h-4')}สลับบัญชี / ออกจากระบบ
+          </button>
+        </div>
+      </div>`;
+    $('adminCopyIdBtn')?.addEventListener('click', () => ftCopy(currentStaffId, ' LINE User ID '));
+    $('adminSwitchAccountBtn')?.addEventListener('click', switchAccountFromGate);
+    return;
+  }
+
+  // สถานะ error: เชื่อมต่อเน็ต/เซิร์ฟเวอร์/LIFF ไม่สำเร็จระหว่างตรวจสิทธิ์
+  const err = opts.error || new Error('เชื่อมต่อระบบไม่สำเร็จ');
+  const kind = ftErrorKind(err);
+  const info = FT_ERR[kind] || FT_ERR.server;
+  const toneCls = {
+    warn:   'bg-amber-50 text-amber-600 ring-amber-50/70',
+    danger: 'bg-red-50 text-red-600 ring-red-50/70',
+    brand:  'bg-brand-50 text-brand-600 ring-brand-50/70',
+  }[info.tone] || 'bg-red-50 text-red-600 ring-red-50/70';
+  const causeMsg = String((err && err.message) || err || 'ไม่ทราบสาเหตุ');
+
+  body.innerHTML = `
+    <div class="flex flex-col items-center text-center" role="alert">
+      <span class="w-14 h-14 rounded-full ring-8 flex items-center justify-center ${toneCls}">
+        ${icon(info.icon, 'w-7 h-7')}
+      </span>
+      <h2 class="mt-4 text-base font-semibold" style="color:var(--ink)">${escapeHtml(info.title)}</h2>
+      <p class="mt-1.5 text-xs leading-relaxed" style="color:var(--ink-muted)">${escapeHtml(info.hint)}</p>
+      <div class="mt-3.5 w-full rounded-xl border bg-slate-50 px-3.5 py-2.5 text-left text-xs break-words" style="border-color:var(--line);color:var(--ink-2)">
+        <span class="font-medium" style="color:var(--ink)">สาเหตุ:</span> ${escapeHtml(causeMsg)}
+      </div>
+      <div class="mt-5 w-full grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <button id="adminRetryBtn" type="button"
+                class="min-h-[44px] px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors">
+          ${icon('refresh-cw', 'w-4 h-4')}ลองใหม่
+        </button>
+        <button id="adminReloginBtn" type="button"
+                class="min-h-[44px] px-4 py-2.5 rounded-xl border bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors"
+                style="border-color:var(--line-strong)">
+          ${icon('lock', 'w-4 h-4')}เข้าสู่ระบบใหม่
+        </button>
+      </div>
+      <div class="mt-5 pt-4 w-full border-t text-center text-xs" style="border-color:var(--line);color:var(--ink-muted)">
+        ต้องการแจ้งซ่อมอุปกรณ์?
+        <a href="index.html" class="ml-1 font-semibold text-brand-600 hover:text-brand-700 hover:underline inline-flex items-center gap-1">
+          ไปหน้าแจ้งซ่อม${icon('arrow-right', 'w-3.5 h-3.5')}
+        </a>
+      </div>
+    </div>`;
+  $('adminRetryBtn')?.addEventListener('click', () => runAdminAuthGate());
+  $('adminReloginBtn')?.addEventListener('click', startLineLogin);
 }
 
 function initSettingsForm() {
@@ -1978,9 +2239,9 @@ const roleKnownNotAdmin = () => !!staffProfile && !isAdminUser();
 function applyRoleUI() {
   const hide = roleKnownNotAdmin();
   document.querySelectorAll('.nav-item[data-view="users"]').forEach(a => a.classList.toggle('hidden', hide));
-  $('tabBar').classList.toggle('grid-cols-6', !hide);
-  $('tabBar').classList.toggle('grid-cols-5', hide);
-  if (hide && currentView === 'users') switchView('board');
+  // #tabBar ใช้ flex + flex-1 ทำให้ปุ่มที่เหลือกระจายความกว้างเท่ากันอัตโนมัติเมื่อซ่อนเมนูผู้ใช้งาน (ไม่ต้องสลับ grid-cols)
+  // สลับกลับบอร์ดเฉพาะตอนผ่านสิทธิ์และเปิดคอนโซลแล้วเท่านั้น เพื่อไม่ให้ยิงโหลดบอร์ดก่อนผ่าน Auth Gate
+  if (authAuthorized && hide && currentView === 'users') switchView('board');
 }
 
 function switchView(v) {
@@ -2013,6 +2274,7 @@ function switchView(v) {
 document.querySelectorAll('.nav-item').forEach(a =>
   a.addEventListener('click', () => switchView(a.dataset.view)));
 $('staffBtn').addEventListener('click', () => { if (!currentStaffId) ensureLogin(); });
+$('logoutBtn')?.addEventListener('click', doLogout);
 // โหลดใหม่ตาม view ที่เปิดอยู่ (แต่ละหน้าโหลดข้อมูลคนละชุด) — ทิ้งหน้าที่จำไว้ทั้งหมด เอาของสดจาก DB
 function reloadView(v) {
   clearPageCache();
@@ -2024,8 +2286,15 @@ function reloadView(v) {
   loadBoard();
 }
 $('refreshBtn').addEventListener('click', () => reloadView(currentView));
-// เน็ตกลับมา: หน้าที่ค้างอยู่ที่หน้าสถานะ "โหลดไม่สำเร็จ" ลองใหม่เอง (ตามที่หน้าสถานะบอกผู้ใช้ไว้)
-window.addEventListener('online', () => { if (viewErr[currentView]) reloadView(currentView); });
+// เน็ตกลับมา: ถ้ายังติดหน้า error ตอนตรวจสิทธิ์ให้ลองตรวจใหม่ · ถ้าเข้าคอนโซลแล้วให้โหลดหน้าที่มี error ใหม่
+window.addEventListener('online', () => {
+  if (!authAuthorized) {
+    if (authGateState === 'error') runAdminAuthGate();
+    return;
+  }
+  if (viewErr[currentView]) reloadView(currentView);
+});
+$('pdfOpen').addEventListener('click', (e) => ftOpenExternalLink(e, $('pdfOpen').getAttribute('href')));
 $('pdfClose').addEventListener('click', closePdf);
 $('tdClose').addEventListener('click', closeTicket);
 $('ticketDrawer').addEventListener('click', (e) => { if (e.target === $('ticketDrawer')) closeTicket(); });
@@ -2074,7 +2343,7 @@ let resizeTimer = null;
 window.addEventListener('resize', () => {
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => {
-    if (currentView === 'dashboard' && dashData) renderDashboard();
+    if (authAuthorized && currentView === 'dashboard' && dashData) renderDashboard();
   }, 200);
 });
 
@@ -2089,62 +2358,210 @@ function refreshIdentityDependentViews() {
   if (currentView === 'users' && usersLoaded) renderUsers();
 }
 
-// ระบุตัวจาก LINE — ใช้ LIFF app ตัวที่ 2 (ADMIN_LIFF_ID, endpoint = admin.html)
-// ถ้ายังไม่ได้ตั้ง จะ fallback เป็น MY_LIFF_ID (เปิด URL ตรงบนเดสก์ท็อปก็ใช้ได้)
-// คืน false เมื่อกำลังเด้งไปหน้า login (หน้านี้กำลังจะถูกทิ้ง ไม่ต้องโหลดข้อมูลต่อ)
-async function setupLiff() {
-  try {
-    const adminLiffId = (typeof ADMIN_LIFF_ID !== 'undefined' && ADMIN_LIFF_ID)
-      ? ADMIN_LIFF_ID
-      : (typeof MY_LIFF_ID !== 'undefined' ? MY_LIFF_ID : '');
-    if (adminLiffId) {
-      await liff.init({ liffId: adminLiffId });
-      if (!liff.isLoggedIn()) {
-        // ในแอป LINE ต้อง login อัตโนมัติตั้งแต่ init — ถ้าไม่ แปลว่า LIFF ID ไม่ตรงกับ LIFF app ที่เปิดหน้านี้
-        // ห้ามเด้ง/reload เอง ไม่งั้นวนไม่รู้จบ
-        if (liff.isInClient()) throw new Error('LIFF ID ไม่ตรงกับ LIFF app ที่เปิดหน้านี้ (' + adminLiffId + ') — ตั้ง ADMIN_LIFF_ID ใน config.js');
-        ensureLogin(); return false;   // เด้งไป login แล้วกลับมาที่หน้านี้
-      }
-      if (!liff.getIDToken()) throw new Error('ไม่ได้ ID Token — LIFF ID ใน config.js ไม่ตรงกับ LIFF app ที่เปิดหน้านี้ (' + adminLiffId + ')');
+// ตรวจสอบตัวตนผ่าน LINE / บัตรผ่านระบบ 8 ชม. + ยืนยันสิทธิ์ IT/Admin จริงจาก backend (getMyProfile)
+// คืน true เฉพาะเมื่อยืนยันบทบาท IT หรือ Admin สำเร็จแล้วเท่านั้น (ห้ามเปิดคอนโซลหรือยิง API บอร์ดก่อนผ่านขั้นนี้)
+async function setupLiff(seq) {
+  const isStale = () => seq != null && seq !== authCheckSeq;
+  authAuthorized = false;
+  liffError = '';
+  setAuthGateState('checking');
 
-      // getProfile() ต้องเปิด scope "profile" ใน LIFF app — ถ้าไม่ได้เปิด ยังใช้ userId จาก ID Token (sub) ได้
-      let p = null;
-      try { p = await liff.getProfile(); } catch (e) { console.warn('getProfile:', e.message); }
-      const tok = liff.getDecodedIDToken() || {};
-      const prevId = currentStaffId;
-      currentStaffId = (p && p.userId) || tok.sub || '';   // ค่านี้แหละที่ลง IT_In_Charge ได้จริง
-      // เปลี่ยนบัญชี LINE บนเครื่องเดิม -> ทิ้งโปรไฟล์ DB ของคนก่อน (ไม่งั้นมุมขวาบนโชว์ชื่อ/ตำแหน่งคนอื่น)
-      if (prevId && prevId !== currentStaffId) { staffProfile = null; localStorage.removeItem(PROFILE_KEY); }
-      currentStaff = (p && p.displayName) || tok.name || currentStaff || 'ผู้ใช้ LINE';
-      staffPicUrl = (p && p.pictureUrl) || tok.picture || '';
+  const adminLiffId = getAdminLiffId();
+  let liffInitErr = null;
+
+  // ขั้นที่ 1: เริ่มต้น LINE LIFF SDK (ทำครั้งเดียว — ถ้าเคย init สำเร็จแล้วข้ามได้เมื่อกด "ลองใหม่")
+  if (adminLiffId && !adminLiffInited) {
+    if (typeof liff === 'undefined' || !liff.init) {
+      liffInitErr = ftErr('โหลด LINE LIFF SDK ไม่สำเร็จ — ตรวจสอบการเชื่อมต่ออินเทอร์เน็ตแล้วลองใหม่', 'liff');
+    } else {
+      try {
+        await liff.init({ liffId: adminLiffId });
+        adminLiffInited = true;
+      } catch (e) {
+        liffInitErr = ftErr((e && e.message) || 'เชื่อมต่อ LINE LIFF ไม่สำเร็จ', 'liff');
+      }
+    }
+  } else if (!adminLiffId) {
+    liffInitErr = ftErr('ไม่พบค่า MY_LIFF_ID ใน config.js', 'liff');
+  }
+  if (isStale()) return false;
+
+  const activeSess = ftGetSession();
+  const inClient = !!(adminLiffInited && typeof liff !== 'undefined' && liff.isInClient && liff.isInClient());
+  const liffLoggedIn = !!(adminLiffInited && typeof liff !== 'undefined' && liff.isLoggedIn && liff.isLoggedIn());
+  let lineIdToken = null;
+  if (liffLoggedIn) {
+    try { lineIdToken = liff.getIDToken(); } catch (e) { lineIdToken = null; }
+  }
+
+  // ขั้นที่ 2: ตรวจหลักฐานตัวตนที่มี (LINE ID Token หรือบัตรผ่านระบบ 8 ชม.)
+  if (liffInitErr) {
+    // ถ้า LIFF สะดุดชั่วคราวแต่ยังมีบัตรผ่าน 8 ชม. ที่ยังไม่หมดอายุ -> ยืนยันสิทธิ์ผ่านบัตรผ่านต่อได้
+    if (activeSess && activeSess.userId) {
+      currentStaffId = activeSess.userId;
+      if (!currentStaff) currentStaff = (staffProfile && staffProfile.name) || 'เจ้าหน้าที่';
+    } else {
+      liffError = liffInitErr.message;
+      setAuthGateState('error', { error: liffInitErr });
+      return false;
+    }
+  } else if (liffLoggedIn && lineIdToken) {
+    // เข้าสู่ระบบ LINE อยู่แล้ว -> อ่านชื่อ/รูป/userId (getProfile อาจไม่ได้ถ้าไม่เปิด scope "profile" จึง fallback ไป tok)
+    let p = null;
+    try { p = await liff.getProfile(); } catch (e) { console.warn('getProfile:', e.message); }
+    if (isStale()) return false;
+    let tok = {};
+    try { tok = liff.getDecodedIDToken() || {}; } catch (e) { tok = {}; }
+    const prevId = currentStaffId;
+    currentStaffId = (p && p.userId) || tok.sub || (activeSess && activeSess.userId) || '';
+    // เปลี่ยนบัญชี LINE บนเครื่องเดิม -> ทิ้งบัตรผ่าน แคชบอร์ด และโปรไฟล์ DB ของคนก่อนทันที
+    if (prevId && currentStaffId && prevId !== currentStaffId) {
+      ftClearSession();
+      clearViewCaches();
+      clearPageCache();
+      staffProfile = null;
+      try { localStorage.removeItem(PROFILE_KEY); } catch (e) {}
+    }
+    currentStaff = (p && p.displayName) || tok.name || currentStaff || 'ผู้ใช้ LINE';
+    staffPicUrl = (p && p.pictureUrl) || tok.picture || '';
+    try {
       localStorage.setItem('ft_staff', currentStaff);
       localStorage.setItem('ft_staff_id', currentStaffId);
       localStorage.setItem('ft_staff_pic', staffPicUrl);
-      setStaffUI();
-      refreshIdentityDependentViews();
-
-      // ดึงข้อมูลจาก DB (ชื่อจริง, ตำแหน่ง, สังกัด) — ไม่บล็อก UI เรียกเบื้องหลัง
-      loadMyProfile();
+    } catch (e) {}
+  } else if (activeSess && activeSess.userId) {
+    // เซสชัน LINE 1 ชม. บนเบราว์เซอร์หมดแล้วหรือไม่ได้ล็อกอิน แต่มีบัตรผ่านระบบ 8 ชม. -> ใช้ตรวจสิทธิ์ต่อได้ทันที
+    currentStaffId = activeSess.userId;
+    if (!currentStaff) currentStaff = (staffProfile && staffProfile.name) || 'เจ้าหน้าที่';
+  } else if (!liffLoggedIn) {
+    // ไม่มีทั้งบัตรผ่าน 8 ชม. และไม่ได้ล็อกอิน LINE
+    if (inClient) {
+      // เปิดในแอป LINE ต้องล็อกอินอัตโนมัติตั้งแต่ init — ถ้าไม่ แปลว่า LIFF ID ไม่ตรงกับแอปที่เปิด
+      const err = ftErr('LIFF ID ไม่ตรงกับ LIFF app ที่เปิดหน้านี้ (' + adminLiffId + ') — ตรวจ MY_LIFF_ID ใน config.js', 'liff');
+      liffError = err.message;
+      setAuthGateState('error', { error: err });
+      return false;
     }
-  } catch (e) {
-    // login พังไม่ควรทำให้ดูบอร์ดไม่ได้ — ยังดูได้ แต่กดรับงานจะโดนเตือนให้ login ก่อน
-    console.warn('LINE login ไม่สำเร็จ:', e);
-    liffError = e.message || String(e);
-    currentStaffId = '';
-    setStaffUI();
-    refreshIdentityDependentViews();
+    // เบราว์เซอร์ภายนอก: แสดงการ์ด Login รอผู้ใช้กดเอง ห้ามเด้งไป liff.login() อัตโนมัติ
+    setAuthGateState('guest');
+    return false;
+  } else {
+    // liffLoggedIn = true แต่ไม่ได้ ID Token -> ไม่ได้เปิด scope "openid" ใน LINE Console
+    const err = ftErr('ไม่ได้ ID Token — ตรวจว่าเปิด scope "openid" และ MY_LIFF_ID ใน config.js ถูกต้อง (' + adminLiffId + ')', 'liff');
+    liffError = err.message;
+    setAuthGateState('error', { error: err });
+    return false;
   }
-  return true;
+
+  // ขั้นที่ 3: ยืนยันตัวตน + ตรวจสอบบทบาท IT/Admin จริงจาก backend (getMyProfile)
+  // ใช้ noRelogin: true เพื่อไม่ให้ ftCallBackend เด้งออกหน้าเว็บอัตโนมัติเมื่อ token หมดอายุ
+  try {
+    const res = await ftCallBackend('getMyProfile', {}, null, { noRelogin: true });
+    if (isStale()) return false;
+
+    if (res && res.status === 'success' && res.profile) {
+      const role = roleOf(res.profile.role);
+      if (role !== 'it' && role !== 'admin') {
+        ftClearSession();
+        clearViewCaches();
+        staffProfile = null;
+        try { localStorage.removeItem(PROFILE_KEY); } catch (e) {}
+        setAuthGateState('forbidden', {
+          reason: 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ (ผู้ใช้งานทั่วไป)',
+          kind: 'forbidden',
+        });
+        return false;
+      }
+
+      // ยืนยันสิทธิ์ IT/Admin สำเร็จ — บันทึกโปรไฟล์จาก DB
+      staffProfile = res.profile;
+      try { localStorage.setItem(PROFILE_KEY, JSON.stringify(staffProfile)); } catch (e) {}
+      if (staffProfile.name) {
+        currentStaff = staffProfile.name;
+        try { localStorage.setItem('ft_staff', currentStaff); } catch (e) {}
+      }
+
+      // แลก LINE ID Token เป็นบัตรผ่านระบบอายุ 8 ชม. (ถ้ายังไม่มี หรือเหลือเวลาน้อยกว่า 30 นาที)
+      if (liffLoggedIn && lineIdToken && currentStaffId) {
+        const curSess = ftGetSession();
+        if (!curSess || curSess.userId !== currentStaffId || curSess.expiresAt - Date.now() < 30 * 60e3) {
+          await ftCreateSession(currentStaffId);
+          if (isStale()) return false;
+        }
+      }
+
+      authAuthorized = true;
+      setAuthExpired(false);
+      return true;
+    }
+
+    // backend ปฏิเสธ (เช่น บัญชี Staff หรือยังไม่มีบัญชีในตาราง USER)
+    const errMsg = (res && res.message) || 'ตรวจสอบสิทธิ์การเข้าใช้งานไม่สำเร็จ';
+    const errObj = new Error(errMsg);
+    const kind = ftErrorKind(errObj);
+    if (kind === 'forbidden' || kind === 'noaccount') {
+      ftClearSession();
+      clearViewCaches();
+      staffProfile = null;
+      try { localStorage.removeItem(PROFILE_KEY); } catch (e) {}
+      setAuthGateState('forbidden', { reason: errMsg, kind });
+      return false;
+    }
+    setAuthGateState('error', { error: errObj });
+    return false;
+  } catch (e) {
+    if (isStale()) return false;
+    const kind = ftErrorKind(e);
+    if (kind === 'auth' || kind === 'nologin') {
+      // บัตรผ่าน 8 ชม. หรือ LINE Token หมดอายุ/ถูกปฏิเสธด้วย AUTH_INVALID -> ล้างเซสชันและกลับสู่การ์ด Login
+      ftClearSession();
+      if (inClient) {
+        // ในแอป LINE ลองรีโหลดเพื่อรับ token ใหม่ 1 ครั้ง (มี cooldown กันวนลูปใน ftRelogin)
+        if (ftRelogin(false)) return false;
+        setAuthGateState('error', { error: e });
+        return false;
+      }
+      // เบราว์เซอร์ภายนอก: เคลียร์ LIFF token เก่าที่หมดอายุแล้วแสดงการ์ด Login อย่างสงบ
+      try { if (typeof liff !== 'undefined' && liff.isLoggedIn && liff.isLoggedIn()) liff.logout(); } catch (_) {}
+      setAuthGateState('guest', { notice: 'เซสชันการเข้าสู่ระบบหมดอายุ กรุณาเข้าสู่ระบบใหม่อีกครั้ง' });
+      return false;
+    }
+    if (kind === 'forbidden' || kind === 'noaccount') {
+      ftClearSession();
+      clearViewCaches();
+      staffProfile = null;
+      try { localStorage.removeItem(PROFILE_KEY); } catch (e2) {}
+      setAuthGateState('forbidden', { reason: (e && e.message) || 'บัญชีนี้ไม่มีสิทธิ์เข้าถึงระบบ', kind });
+      return false;
+    }
+    setAuthGateState('error', { error: e });
+    return false;
+  }
+}
+
+// รันด่านตรวจสิทธิ์เจ้าหน้าที่ — เปิด #adminShell และเรียก switchView() หลังผ่านสิทธิ์แล้วเท่านั้น
+async function runAdminAuthGate() {
+  const seq = ++authCheckSeq;
+  const p = setupLiff(seq);
+  liffReady = p;
+  const ok = await p;
+  if (seq !== authCheckSeq) return false;
+  if (ok && authAuthorized) {
+    setAuthGateState('authorized');
+    setStaffUI();
+    applyRoleUI();
+    // จำ view ล่าสุดที่เปิดไว้ · เรียกหลังผ่านการยืนยันสิทธิ์เท่านั้น เพื่อไม่ให้ยิง API บอร์ด/แดชบอร์ดก่อนรู้สิทธิ์
+    switchView(localStorage.getItem('ft_view') || 'board');
+  }
+  return ok;
 }
 
 function init() {
   setStaffUI();
-  applyRoleUI();
   initSettingsForm();
   initBoardTools();
   $('authReloginBtn')?.addEventListener('click', ensureLogin);
-  liffReady = setupLiff();   // เริ่ม login ทันที แต่ไม่บล็อกการวาดหน้า — loadX() จะ await เอง
-  // จำ view ล่าสุดที่เปิดไว้ · switchView เป็นคนสั่งโหลดข้อมูลของหน้านั้น (หน้าอื่นโหลดตอนเปิดดู)
-  switchView(localStorage.getItem('ft_view') || 'board');
+  // เริ่มตรวจสอบตัวตนและสิทธิ์ผ่าน Auth Gate (ห้ามเรียก switchView() ที่นี่ก่อนผ่านด่านตรวจสิทธิ์)
+  runAdminAuthGate();
 }
 init();

@@ -16,13 +16,21 @@
        ต้องใช้ connection แบบ anonymous ไม่งั้น preconnect เปล่าประโยชน์ -->
   <link rel="preconnect" href="https://script.google.com" crossorigin>
   <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <!-- ใช้ฟอนต์ IBM Plex Sans Thai ชุดเดียวกับหน้า Admin เพื่อความกลมกลืนทั้งระบบ -->
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=Sarabun:wght@400;600&display=swap" rel="stylesheet">
   
   <script src="config.js"></script>
   <script src="common.js"></script>
 
   <style>
-    body { font-family: 'Sarabun', sans-serif; background-color: #f1f5f9; }
+    /* พื้นหลังหลัก 60% ใช้สีเทาอมฟ้าจาง (--ft-page) เพื่อให้การ์ดขาว (30%) ดูมีมิติ */
+    body {
+      font-family: 'IBM Plex Sans Thai', 'Sarabun', system-ui, sans-serif;
+      background-color: var(--ft-page, #f6f7f9);
+      color: var(--ft-ink, #0f172a);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
 
     /* iOS ซูมหน้าเองเมื่อโฟกัสช่องกรอกที่ font-size < 16px -> ล็อก 16px บนจอเล็ก
        (แทนการปิด user-scalable ซึ่งพังเรื่องการเข้าถึง) */
@@ -32,7 +40,7 @@
       input, select, textarea { font-size: 16px !important; }
     }
     /* เว้นพื้นที่ home indicator ของ iPhone ไม่ให้ทับแถบปุ่มล่าง */
-    .safe-b { padding-bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); }
+    .safe-b { padding-bottom: calc(0.875rem + env(safe-area-inset-bottom, 0px)); }
     /* บนเดสก์ท็อป ฟอร์มนี้ถูกออกแบบมาสำหรับมือถือ ถ้าปล่อยเต็มจอ 1920px จะอ่านยากมาก
        -> คุมความกว้างไว้กลางจอ ให้เหมือนเปิดในแอป LINE */
     .app-w { width: 100%; max-width: 640px; margin-left: auto; margin-right: auto; }
@@ -43,91 +51,156 @@
     /* ผิดตรงไหนบอกใต้ช่องนั้น (เดิมเป็น toast ที่หายเองใน 3 วิ + bubble ของเบราว์เซอร์ที่หน้าตาไม่เหมือนกันแต่ละเครื่อง) */
     .field-err { margin-top: 4px; font-size: 13px; color: #dc2626; }
     .field-invalid { border-color: #f87171 !important; box-shadow: 0 0 0 3px rgba(248, 113, 113, .18); }
+    .cat-grid-invalid { box-shadow: 0 0 0 3px rgba(248, 113, 113, .22); border-radius: 0.875rem; }
+
+    /* ปุ่มเลือกหมวดหมู่แบบแตะครั้งเดียว (1-Tap Category Tile) — พื้นขาว 30% เมื่อเลือกเปลี่ยนเป็นสีแบรนด์ 10% */
+    .cat-tile {
+      background-color: #ffffff;
+      border: 1px solid var(--ft-line-strong, #dde1e7);
+      color: var(--ft-ink-2, #475569);
+      transition: border-color .15s, background-color .15s, color .15s, box-shadow .15s;
+    }
+    .cat-tile:hover {
+      border-color: var(--brand-300);
+      background-color: #f8fafc;
+    }
+    .cat-tile[aria-checked="true"] {
+      border-color: var(--brand-600);
+      background-color: var(--brand-50);
+      color: var(--brand-700);
+      box-shadow: 0 0 0 1px var(--brand-600);
+    }
+    .cat-tile .cat-ico {
+      background-color: #f1f5f9;
+      color: var(--ft-ink-2, #475569);
+      transition: background-color .15s, color .15s;
+    }
+    .cat-tile[aria-checked="true"] .cat-ico {
+      background-color: var(--brand-600);
+      color: #ffffff;
+    }
   </style>
 </head>
 <body class="flex flex-col h-[100dvh] overflow-hidden">
 
-  <header class="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2 z-10 shrink-0 shadow-sm">
+  <!-- ส่วนหัวหน้าเว็บ (Sticky Topbar) — โครงสร้างรองสีขาว 30% + โลโก้สีแบรนด์ 10% -->
+  <header class="bg-white/95 backdrop-blur border-b px-4 h-[60px] flex items-center justify-between gap-2 z-20 shrink-0" style="border-color:var(--ft-line)">
     <div class="flex items-center gap-2.5 min-w-0">
-      <div class="w-8 h-8 rounded-lg bg-brand-600 text-white font-bold flex items-center justify-center shrink-0 text-sm">F</div>
-      <h1 class="font-bold text-base text-slate-800 truncate">แจ้งซ่อมใหม่</h1>
+      <div class="w-9 h-9 rounded-xl bg-brand-600 text-white font-semibold flex items-center justify-center shrink-0 text-sm shadow-sm ring-4 ring-brand-50">F</div>
+      <div class="min-w-0 leading-tight">
+        <h1 class="font-semibold text-[15px] text-slate-900 truncate">แจ้งซ่อม IT</h1>
+        <p class="text-xs text-slate-500 truncate">สำนักงานสรรพสามิตภาคที่ 9</p>
+      </div>
     </div>
     <!-- ติดตามสถานะได้จากหน้านี้เลย ไม่ต้องออกไปหาที่ Rich Menu · ข้อความที่พิมพ์ค้างไว้ระบบจำไว้ให้ (ft_draft) -->
-    <a id="historyLink" href="history.html" class="shrink-0 inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-lg text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100">
+    <a id="historyLink" href="history.html" class="shrink-0 inline-flex items-center gap-1.5 px-3.5 min-h-[40px] rounded-xl text-sm font-medium text-slate-700 bg-slate-50/90 border border-slate-200 hover:bg-brand-50 hover:border-brand-200 hover:text-brand-700 transition-colors">
       <span data-icon="clipboard-list" data-icon-class="w-4 h-4"></span>ประวัติของฉัน
     </a>
   </header>
 
-  <div id="mainScroll" class="main-scroll flex-1 overflow-y-auto bg-slate-50 relative">
+  <div id="mainScroll" class="main-scroll flex-1 overflow-y-auto relative" style="background-color:var(--ft-page)">
     
-    <div id="loading" class="app-w" role="status" aria-label="กำลังเชื่อมต่อ LINE">
-      <div class="bg-white p-4 sm:p-5 mb-3 border-b border-slate-100 space-y-3">
-        <div class="flex items-center gap-3"><div class="w-12 h-12 rounded-full animate-pulse bg-slate-200 shrink-0"></div>
-          <div class="space-y-2 flex-1"><div class="animate-pulse bg-slate-200 rounded h-4 w-32"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-20"></div></div></div>
-        <div class="bg-slate-50 rounded-xl p-3 space-y-2.5"><div class="animate-pulse bg-slate-200 rounded h-3 w-3/4"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-1/2"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-2/3"></div></div>
+    <!-- โครงร่างขณะโหลด (Skeleton) จัดสัดส่วน 2 การ์ดให้ตรงกับหน้าจริง เพื่อลดการกระโดดของหน้าจอ -->
+    <div id="loading" class="app-w px-3.5 sm:px-5 py-4 space-y-4" role="status" aria-label="กำลังเชื่อมต่อ LINE">
+      <div class="ft-card p-4 sm:p-5 space-y-3.5">
+        <div class="flex items-center gap-3">
+          <div class="w-11 h-11 rounded-full animate-pulse bg-slate-200 shrink-0"></div>
+          <div class="space-y-2 flex-1">
+            <div class="animate-pulse bg-slate-200 rounded h-4 w-36"></div>
+            <div class="animate-pulse bg-slate-200 rounded h-3 w-24"></div>
+          </div>
+        </div>
+        <div class="bg-slate-50 rounded-xl p-3 space-y-2.5 border border-slate-100">
+          <div class="animate-pulse bg-slate-200 rounded h-3 w-3/4"></div>
+          <div class="animate-pulse bg-slate-200 rounded h-3 w-1/2"></div>
+          <div class="animate-pulse bg-slate-200 rounded h-3 w-2/3"></div>
+        </div>
       </div>
-      <div class="p-4 sm:p-5 space-y-5">
-        <div class="space-y-2"><div class="animate-pulse bg-slate-200 rounded h-3.5 w-40"></div><div class="animate-pulse bg-slate-200 rounded h-12 w-full"></div></div>
-        <div class="space-y-2"><div class="animate-pulse bg-slate-200 rounded h-3.5 w-28"></div><div class="animate-pulse bg-slate-200 rounded h-12 w-full"></div></div>
-        <div class="space-y-2"><div class="animate-pulse bg-slate-200 rounded h-3.5 w-36"></div><div class="animate-pulse bg-slate-200 rounded h-28 w-full"></div></div>
+      <div class="ft-card p-4 sm:p-5 space-y-5">
+        <div class="grid grid-cols-2 gap-2.5">
+          <div class="animate-pulse bg-slate-200 rounded-xl h-14"></div>
+          <div class="animate-pulse bg-slate-200 rounded-xl h-14"></div>
+          <div class="animate-pulse bg-slate-200 rounded-xl h-14"></div>
+          <div class="animate-pulse bg-slate-200 rounded-xl h-14"></div>
+        </div>
+        <div class="space-y-2"><div class="animate-pulse bg-slate-200 rounded h-3.5 w-40"></div><div class="animate-pulse bg-slate-200 rounded-xl h-11 w-full"></div></div>
+        <div class="space-y-2"><div class="animate-pulse bg-slate-200 rounded h-3.5 w-36"></div><div class="animate-pulse bg-slate-200 rounded-xl h-28 w-full"></div></div>
       </div>
     </div>
 
-    <div id="formContainer" class="app-w hidden">
+    <!-- หน้าสถานะเมื่อเชื่อมต่อ LINE LIFF ไม่สำเร็จ (แทนการค้างหน้าโหลดหรือเด้ง alert) -->
+    <div id="initErrorBox" class="hidden app-w px-3.5 sm:px-5 py-4">
+      <div id="initErrorState" class="ft-card p-4"></div>
+    </div>
+
+    <!-- เนื้อหาหลักของฟอร์ม แบ่งเป็น 2 การ์ดชัดเจน (ส่วนที่ 1 ข้อมูลผู้แจ้ง / ส่วนที่ 2 รายละเอียดอาการเสีย) -->
+    <div id="formContainer" class="app-w hidden px-3.5 sm:px-5 py-4 space-y-4">
       
-      <div class="bg-white p-4 sm:p-5 mb-3 border-b border-slate-100 shadow-sm relative">
-        <div class="flex justify-between items-start mb-3">
-          <div class="flex items-center space-x-3">
-            <div class="w-12 h-12 rounded-full bg-brand-100 border-2 border-white shadow-sm overflow-hidden flex items-center justify-center shrink-0">
-              <img id="profileImage" src="" alt="Profile" class="w-full h-full object-cover hidden">
-              <span id="profileFallback" class="text-brand-600 font-bold">U</span>
+      <!-- การ์ดที่ 1: ข้อมูลผู้แจ้งซ่อม (30% Secondary Surface) -->
+      <section class="ft-card p-4 sm:p-5 relative" aria-label="ข้อมูลผู้แจ้งซ่อม">
+        <div class="flex justify-between items-center gap-3 mb-3.5">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-11 h-11 rounded-full bg-brand-50 border border-brand-100 shadow-xs overflow-hidden flex items-center justify-center shrink-0">
+              <img id="profileImage" src="" alt="รูปโปรไฟล์ LINE" class="w-full h-full object-cover hidden">
+              <span id="profileFallback" class="text-brand-700 font-semibold text-sm">U</span>
             </div>
-            <div>
-              <div class="font-bold text-slate-800 text-base">ข้อมูลผู้แจ้งซ่อม</div>
-              <div class="text-xs text-slate-400">LINE: <span id="lineNameLabel">-</span></div>
+            <div class="min-w-0">
+              <div class="font-semibold text-slate-900 text-[15px] leading-snug">ส่วนที่ 1 · ข้อมูลผู้แจ้งซ่อม</div>
+              <!-- ใช้ text-slate-500 (#64748b) แทน slate-400 เพื่อให้ผ่านเกณฑ์อ่านชัด WCAG AA -->
+              <div class="text-xs text-slate-500 truncate mt-0.5">บัญชี LINE: <span id="lineNameLabel" class="font-medium text-slate-700">-</span></div>
             </div>
           </div>
           <!-- ปุ่มมีคำกำกับ (เดิมเป็นไอคอนดินสอ <-> แผ่นดิสก์ ผู้ใช้ไม่รู้ว่าต้องกดเพื่อพับเก็บ) -->
           <button type="button" id="toggleEditBtn" aria-expanded="false" aria-controls="profileEditMode"
-                  class="shrink-0 inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-lg bg-slate-100 text-slate-700 text-sm font-medium hover:bg-slate-200 active:bg-slate-300 transition-colors">
+                  class="shrink-0 inline-flex items-center gap-1.5 px-3 min-h-[40px] rounded-xl bg-white border border-slate-200 text-slate-700 text-sm font-medium hover:bg-slate-50 active:bg-slate-100 transition-colors">
             <span data-icon="pencil" data-icon-class="w-4 h-4"></span>แก้ไข
           </button>
         </div>
 
-        <div id="profileDisplayMode" class="bg-slate-50 rounded-xl p-3 border border-slate-100 text-sm">
-          <div class="grid grid-cols-3 gap-y-2">
-            <div class="text-slate-500">ชื่อ-สกุล:</div>
-            <div class="col-span-2 font-medium text-slate-800" id="dispName">-</div>
-            <div class="text-slate-500">ตำแหน่ง:</div>
-            <div class="col-span-2 text-slate-800" id="dispPosition">-</div>
-            <div class="text-slate-500">สังกัด:</div>
-            <div class="col-span-2 text-slate-800 flex items-center">
-              <span class="w-1.5 h-1.5 rounded-full bg-brand-500 mr-2"></span>
-              <span id="dispBranch">-</span>
-            </div>
-            <div class="text-slate-500">ส่วน:</div>
-            <div class="col-span-2 text-slate-800" id="dispDepartment">-</div>
-            <div class="text-slate-500">เบอร์ภายใน:</div>
-            <div class="col-span-2 text-slate-800" id="dispPhone">-</div>
+        <!-- โหมดแสดงสรุปข้อมูลผู้แจ้ง: จัดแถวแบบยืดหยุ่นเพื่อรองรับชื่อสาขายาวๆ ในภาคใต้ได้ไม่ล้นจอ -->
+        <div id="profileDisplayMode" class="bg-slate-50/80 rounded-xl px-3.5 py-2 border border-slate-200/70 divide-y divide-slate-200/60">
+          <div class="flex items-baseline gap-3 py-1.5">
+            <span class="w-20 shrink-0 text-xs font-medium text-slate-500">ชื่อ-สกุล</span>
+            <span class="flex-1 min-w-0 text-sm font-medium text-slate-900 break-words" id="dispName">-</span>
+          </div>
+          <div class="flex items-baseline gap-3 py-1.5">
+            <span class="w-20 shrink-0 text-xs font-medium text-slate-500">ตำแหน่ง</span>
+            <span class="flex-1 min-w-0 text-sm text-slate-800 break-words" id="dispPosition">-</span>
+          </div>
+          <div class="flex items-baseline gap-3 py-1.5">
+            <span class="w-20 shrink-0 text-xs font-medium text-slate-500">สังกัด</span>
+            <span class="flex-1 min-w-0 text-sm text-slate-800 break-words flex items-start gap-2">
+              <span class="w-1.5 h-1.5 rounded-full bg-brand-600 mt-2 shrink-0"></span>
+              <span id="dispBranch" class="min-w-0">-</span>
+            </span>
+          </div>
+          <div class="flex items-baseline gap-3 py-1.5">
+            <span class="w-20 shrink-0 text-xs font-medium text-slate-500">ส่วน</span>
+            <span class="flex-1 min-w-0 text-sm text-slate-800 break-words" id="dispDepartment">-</span>
+          </div>
+          <div class="flex items-baseline gap-3 py-1.5">
+            <span class="w-20 shrink-0 text-xs font-medium text-slate-500">เบอร์ภายใน</span>
+            <span class="flex-1 min-w-0 text-sm text-slate-800 break-words" id="dispPhone">-</span>
           </div>
         </div>
 
-        <div id="profileEditMode" class="hidden grid-cols-1 gap-3 mt-2 animate-in fade-in">
+        <!-- โหมดแก้ไขข้อมูลผู้แจ้ง: มือถือเรียง 1 คอลัมน์ จอใหญ่จัด 2 คอลัมน์ให้อ่านสบายตา -->
+        <div id="profileEditMode" class="hidden grid-cols-1 sm:grid-cols-2 gap-3.5 pt-3.5 mt-3.5 border-t border-slate-100">
           <input type="hidden" id="lineUserId">
           <div>
-            <label for="inputName" class="text-xs font-medium text-slate-500">ชื่อจริง - นามสกุลจริง <span class="text-red-500">*</span></label>
-            <input type="text" id="inputName" autocomplete="name" aria-required="true" aria-describedby="inputNameErr" placeholder="เช่น สมชาย ใจดี (ห้ามใช้ชื่อ LINE)" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none">
+            <label for="inputName" class="block text-xs font-medium text-slate-600 mb-1">ชื่อจริง - นามสกุลจริง <span class="text-red-500">*</span></label>
+            <input type="text" id="inputName" autocomplete="name" aria-required="true" aria-describedby="inputNameErr" placeholder="เช่น สมชาย ใจดี (ห้ามใช้ชื่อ LINE)" class="ft-input w-full px-3.5 py-2.5 text-sm min-h-[44px]">
             <p id="inputNameErr" class="field-err hidden"></p>
           </div>
           <div>
             <!-- เดิมเติม "เจ้าหน้าที่ทั่วไป" เป็นค่าจริงไว้ให้ — ไม่แก้ก็ลงเอกสารแบบนั้น จึงเป็น placeholder + บังคับกรอกแทน -->
-            <label for="inputPosition" class="text-xs font-medium text-slate-500">ตำแหน่ง <span class="text-red-500">*</span></label>
-            <input type="text" id="inputPosition" autocomplete="organization-title" aria-required="true" aria-describedby="inputPositionErr" placeholder="เช่น นักวิชาการพัสดุ" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none">
+            <label for="inputPosition" class="block text-xs font-medium text-slate-600 mb-1">ตำแหน่ง <span class="text-red-500">*</span></label>
+            <input type="text" id="inputPosition" autocomplete="organization-title" aria-required="true" aria-describedby="inputPositionErr" placeholder="เช่น นักวิชาการพัสดุ" class="ft-input w-full px-3.5 py-2.5 text-sm min-h-[44px]">
             <p id="inputPositionErr" class="field-err hidden"></p>
           </div>
-          <div>
-            <label for="inputBranch" class="text-xs font-medium text-slate-500">สาขา / สำนักงาน <span class="text-red-500">*</span></label>
-            <select id="inputBranch" aria-required="true" aria-describedby="inputBranchErr" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none bg-white">
+          <div class="sm:col-span-2">
+            <label for="inputBranch" class="block text-xs font-medium text-slate-600 mb-1">สาขา / สำนักงาน <span class="text-red-500">*</span></label>
+            <select id="inputBranch" aria-required="true" aria-describedby="inputBranchErr" class="ft-input w-full px-3.5 py-2.5 text-sm min-h-[44px]">
               <!-- ค่าสำรองตอนโหลดจาก DB ไม่ได้ (id ตรงกับ DB) เรียงตามผังหน่วยงาน · แสดงชื่อย่อ ชื่อเต็มอยู่ที่ data-full
                    ตัวสำนักงานพื้นที่ id = Office_ID + 1000 (ตั้งไว้ตายตัวใน sql/2026-10-10-org-hierarchy.sql)
                    ตัวแรกเป็น "-- เลือก --" เสมอ: เดิมเลือกภาค 9 ไว้ให้ คนที่ไม่ได้เปลี่ยน = สาขาผิดทั้งในเอกสารและสถิติ -->
@@ -173,9 +246,9 @@
             <p id="inputBranchErr" class="field-err hidden"></p>
           </div>
           <div>
-            <label for="inputDepartment" class="text-xs font-medium text-slate-500">ส่วน <span class="text-red-500">*</span></label>
+            <label for="inputDepartment" class="block text-xs font-medium text-slate-600 mb-1">ส่วน <span class="text-red-500">*</span></label>
             <!-- ค่าสำรองตอนโหลดจาก DB ไม่สำเร็จ — value = DEPARTMENT.Dept_ID -->
-            <select id="inputDepartment" aria-required="true" aria-describedby="inputDepartmentErr" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none bg-white">
+            <select id="inputDepartment" aria-required="true" aria-describedby="inputDepartmentErr" class="ft-input w-full px-3.5 py-2.5 text-sm min-h-[44px]">
               <option value="" disabled selected>-- เลือกส่วน --</option>
               <option value="1">ส่วนอำนวยการ</option>
               <option value="2">ส่วนบริหารจัดเก็บภาษี</option>
@@ -186,21 +259,30 @@
             <p id="inputDepartmentErr" class="field-err hidden"></p>
           </div>
           <div>
-            <label for="inputPhone" class="text-xs font-medium text-slate-500">เบอร์โทรศัพท์ภายใน (ถ้ามี)</label>
-            <input type="text" id="inputPhone" inputmode="tel" autocomplete="tel" maxlength="30" placeholder="เช่น 64305 — เจ้าหน้าที่ใช้โทรกลับ" class="w-full border border-slate-300 rounded-lg px-3 py-2.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none">
+            <label for="inputPhone" class="block text-xs font-medium text-slate-600 mb-1">เบอร์โทรศัพท์ภายใน (ถ้ามี)</label>
+            <input type="text" id="inputPhone" inputmode="tel" autocomplete="tel" maxlength="30" placeholder="เช่น 64305 — เจ้าหน้าที่ใช้โทรกลับ" class="ft-input w-full px-3.5 py-2.5 text-sm min-h-[44px]">
           </div>
         </div>
-      </div>
+      </section>
 
-      <form id="ticketForm" class="p-4 sm:p-5 space-y-5">
-        <div class="space-y-1.5">
-          <label for="assetId" class="block text-sm font-bold text-slate-700">เลขครุภัณฑ์ / รหัสเครื่อง (ถ้ามี)</label>
-          <input type="text" id="assetId" placeholder="เช่น PC-2023-001" class="w-full bg-white border border-slate-300 text-slate-800 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-brand-500 transition-all shadow-sm">
+      <!-- การ์ดที่ 2: รายละเอียดอุปกรณ์และอาการเสีย (30% Secondary Surface) -->
+      <form id="ticketForm" class="ft-card p-4 sm:p-5 space-y-5">
+        <div class="flex items-start gap-3 pb-3.5 border-b border-slate-100">
+          <span class="w-9 h-9 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+            <span data-icon="wrench" data-icon-class="w-4 h-4"></span>
+          </span>
+          <div class="min-w-0">
+            <h2 class="font-semibold text-slate-900 text-[15px] leading-snug">ส่วนที่ 2 · รายละเอียดอุปกรณ์และอาการเสีย</h2>
+            <p class="text-xs text-slate-500 mt-0.5">กรอกข้อมูลให้ชัดเจนเพื่อสร้างบันทึกข้อความแจ้งซ่อม (PDF) อัตโนมัติ</p>
+          </div>
         </div>
 
-        <div class="space-y-1.5">
-          <label for="category" class="block text-sm font-bold text-slate-700">หมวดหมู่ปัญหา <span class="text-red-500">*</span></label>
-          <select id="category" required aria-describedby="categoryErr" class="w-full bg-white border border-slate-300 text-slate-800 rounded-xl px-4 py-3 focus:outline-none focus:ring-2 focus:ring-brand-500 transition-all shadow-sm">
+        <!-- หมวดหมู่ปัญหา: ปุ่มแตะเลือกทันที (1-Tap Tiles) เชื่อมค่าตรงกับ <select id="category"> -->
+        <div class="space-y-2">
+          <label for="category" class="block text-sm font-semibold text-slate-800">หมวดหมู่ปัญหา <span class="text-red-500">*</span></label>
+          <div id="categoryQuickGrid" role="radiogroup" aria-label="หมวดหมู่ปัญหา" class="grid grid-cols-2 gap-2.5"></div>
+          <!-- เก็บ <select id="category"> ไว้ซ่อนแบบ sr-only เพื่อให้ form.reset(), applyMasterData และ payload เดิมทำงานเหมือนเดิม 100% -->
+          <select id="category" required aria-describedby="categoryErr" tabindex="-1" class="sr-only">
             <option value="" disabled selected>-- เลือกหมวดหมู่ --</option>
             <option value="1">ฮาร์ดแวร์ (Hardware)</option>
             <option value="2">ซอฟต์แวร์ (Software)</option>
@@ -211,61 +293,65 @@
         </div>
 
         <div class="space-y-1.5">
-          <label for="description" class="block text-sm font-bold text-slate-700">รายละเอียดอาการเสีย <span class="text-red-500">*</span></label>
+          <label for="assetId" class="block text-sm font-semibold text-slate-800">เลขครุภัณฑ์ / รหัสเครื่อง <span class="font-normal text-xs text-slate-500">(ถ้ามี)</span></label>
+          <input type="text" id="assetId" placeholder="เช่น PC-2023-001 หรือ 7440-001-0001" class="ft-input w-full px-3.5 py-2.5 text-sm min-h-[44px]">
+        </div>
+
+        <div class="space-y-1.5">
+          <label for="description" class="block text-sm font-semibold text-slate-800">รายละเอียดอาการเสีย <span class="text-red-500">*</span></label>
           <!-- ไม่เกิน 400 ตัวอักษร = เท่ากล่องอาการในใบแจ้งซ่อม A4 (gas/Template.html, DETAIL_MAX) -->
-          <textarea id="description" required maxlength="400" aria-describedby="descriptionErr descriptionCount" placeholder="อธิบายอาการที่พบ เช่น เปิดคอมไม่ติด หน้าจอกระพริบ..." class="w-full bg-white border border-slate-300 text-slate-800 rounded-xl px-4 py-3 h-28 resize-none focus:outline-none focus:ring-2 focus:ring-brand-500 transition-all shadow-sm"></textarea>
+          <textarea id="description" required maxlength="400" aria-describedby="descriptionErr descriptionCount" placeholder="อธิบายอาการที่พบ เช่น เปิดเครื่องไม่ติด หน้าจอกระพริบ พิมพ์เอกสารไม่ออก..." class="ft-input w-full px-3.5 py-3 text-sm h-28 resize-none leading-relaxed"></textarea>
           <div class="flex items-start justify-between gap-2">
             <p id="descriptionErr" class="field-err hidden"></p>
-            <span id="descriptionCount" class="ml-auto mt-1 text-xs text-slate-500 tabular-nums" aria-live="polite">0/400</span>
+            <span id="descriptionCount" class="ml-auto mt-0.5 text-xs text-slate-500 tabular-nums" aria-live="polite">0/400</span>
           </div>
         </div>
 
-        <!-- รูปอาการเสีย (ไม่บังคับ) — ย่อในเครื่องก่อนส่ง แล้ว server เก็บใน Drive โฟลเดอร์เดียวกับ PDF (TICKET.Image_URL) -->
+        <!-- รูปอาการเสีย (ไม่บังคับ) — ย่อในเครื่องก่อนส่ง แล้ว server เก็บใน Supabase Storage (TICKET.Image_URL) -->
         <div class="space-y-1.5">
-          <span id="photoLabel" class="block text-sm font-bold text-slate-700">รูปถ่ายอาการเสีย (ถ้ามี)</span>
+          <span id="photoLabel" class="block text-sm font-semibold text-slate-800">รูปถ่ายอาการเสีย <span class="font-normal text-xs text-slate-500">(ถ้ามี)</span></span>
           <!-- accept="image/*": มือถือเสนอทั้งกล้องและคลังรูป · input ซ่อนไว้ ใช้ label เป็นปุ่มใหญ่กดง่าย -->
           <input type="file" id="photoInput" accept="image/*" class="sr-only" aria-labelledby="photoLabel">
-          <label id="photoPick" for="photoInput" class="flex items-center justify-center gap-2 w-full min-h-[56px] rounded-xl border-2 border-dashed border-slate-300 bg-white text-slate-600 text-sm font-medium cursor-pointer hover:border-brand-400 hover:text-brand-700 transition-colors">
-            <span data-icon="camera" data-icon-class="w-5 h-5"></span>ถ่ายรูป / เลือกรูป
+          <label id="photoPick" for="photoInput" class="flex items-center gap-3 w-full min-h-[68px] rounded-xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-3 text-slate-700 cursor-pointer hover:border-brand-400 hover:bg-brand-50/40 transition-colors">
+            <span class="w-10 h-10 rounded-full bg-white border border-slate-200 text-brand-600 flex items-center justify-center shrink-0 shadow-xs">
+              <span data-icon="camera" data-icon-class="w-5 h-5"></span>
+            </span>
+            <span class="min-w-0 text-left">
+              <span class="block text-sm font-semibold text-slate-800">ถ่ายรูปหรือเลือกรูปอาการเสีย</span>
+              <span class="block text-xs text-slate-500 mt-0.5">ช่วยให้เจ้าหน้าที่เห็นปัญหาก่อนเข้าหน้างาน · ย่อขนาดอัตโนมัติ</span>
+            </span>
           </label>
-          <div id="photoPreview" class="hidden flex items-center gap-3 bg-white border border-slate-200 rounded-xl p-2.5">
-            <img id="photoImg" alt="รูปที่แนบ" class="w-16 h-16 rounded-lg object-cover bg-slate-100 shrink-0">
+          <div id="photoPreview" class="hidden flex items-center gap-3 bg-slate-50/80 border border-slate-200 rounded-xl p-2.5">
+            <img id="photoImg" alt="รูปที่แนบ" class="w-16 h-16 rounded-lg object-cover bg-slate-100 shrink-0 border border-slate-200">
             <div class="flex-1 min-w-0 text-sm">
-              <div class="font-medium text-slate-700">แนบรูปแล้ว</div>
-              <div id="photoInfo" class="text-xs text-slate-500"></div>
+              <div class="font-semibold text-slate-800">แนบรูปภาพเรียบร้อย</div>
+              <div id="photoInfo" class="text-xs text-slate-500 mt-0.5"></div>
             </div>
-            <button type="button" id="photoRemove" class="shrink-0 inline-flex items-center gap-1 px-3 min-h-[40px] rounded-lg text-sm text-slate-600 bg-slate-100 hover:bg-slate-200">
+            <button type="button" id="photoRemove" class="shrink-0 inline-flex items-center gap-1 px-3 min-h-[40px] rounded-xl text-sm font-medium text-slate-700 bg-white border border-slate-200 hover:bg-red-50 hover:text-red-600 hover:border-red-200 transition-colors">
               <span data-icon="x" data-icon-class="w-4 h-4"></span>ลบรูป
             </button>
           </div>
-          <p class="text-xs text-slate-500">รูปช่วยให้เจ้าหน้าที่เห็นปัญหาก่อนไปหน้างาน — ระบบย่อขนาดให้อัตโนมัติ</p>
         </div>
-        
-        <div class="h-4"></div>
       </form>
+      <div class="h-2"></div>
     </div>
   </div>
 
-  <div class="bg-white border-t border-slate-100 p-4 shrink-0 shadow-[0_-4px_15px_rgba(0,0,0,0.05)] relative z-30">
+  <!-- แถบปุ่มหลักติดขอบล่าง (10% Primary Accent CTA) รวม .safe-b ไว้ชั้นเดียวเพื่อไม่ให้มีรอยต่อซ้อน -->
+  <div class="bg-white/95 backdrop-blur border-t px-4 pt-3 safe-b shrink-0 shadow-[0_-4px_20px_rgba(15,23,42,0.06)] relative z-30" style="border-color:var(--ft-line)">
     <!-- ปุ่มเดียว: สร้างเอกสาร -> เปิดหน้าตรวจสอบ ซึ่งมีปุ่ม "ยืนยันแจ้งซ่อม" อยู่ในนั้นแล้ว
-         เดิมมีปุ่ม "ยืนยันแจ้งซ่อม" วางคู่กันบนหน้านี้ แต่ยืนยันโดยยังไม่มีเอกสารไม่ได้
-         กดไปก็เด้งกลับมาให้สร้างเอกสารก่อนอยู่ดี = ปุ่มที่ดูกดได้แต่ทำงานจริงไม่ได้ จึงตัดออก
          เริ่มต้นเป็น disabled เพราะแถบนี้อยู่นอก #formContainer จึงเห็นตั้งแต่ตอนยังโหลดไม่เสร็จ -->
-    <div class="app-w">
+    <div class="app-w flex flex-col items-center">
       <button id="previewBtn" type="button" disabled
-              class="w-full bg-slate-300 text-white font-bold text-base sm:text-lg py-3.5 rounded-xl transition-all flex items-center justify-center min-h-[52px]">
+              class="w-full bg-slate-300 text-white font-semibold text-base py-3.5 rounded-xl transition-all flex items-center justify-center gap-2 min-h-[52px]">
         กำลังเตรียม...
       </button>
+      <!-- ผู้ใช้ทั่วไปไม่ต้องเห็น — เปิดด้วย ?debug=1 (จำไว้ในเครื่องจนกว่าจะเปิด ?debug=0) -->
+      <button id="debugToggle" onclick="toggleDebug()" class="hidden mt-2.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 transition-colors inline-flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200">
+        <span id="debugText">เปิด Debug Mode</span>
+        <span id="debugArrow" class="transition-transform duration-300" data-icon="chevron-up" data-icon-class="w-3.5 h-3.5"></span>
+      </button>
     </div>
-  </div>
-  
-  <!-- แถบล่างสุดของหน้า -> เป็นตัวที่ต้องกัน home indicator ของ iPhone มาทับ -->
-  <div class="text-center bg-white relative z-40 shadow-[0_-2px_10px_rgba(0,0,0,0.02)] safe-b">
-    <!-- ผู้ใช้ทั่วไปไม่ต้องเห็น — เปิดด้วย ?debug=1 (จำไว้ในเครื่องจนกว่าจะเปิด ?debug=0) -->
-    <button id="debugToggle" onclick="toggleDebug()" class="hidden text-[11px] font-medium text-slate-500 hover:text-slate-700 transition-colors inline-flex items-center gap-1.5 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200">
-      <span id="debugText">เปิด Debug Mode</span>
-      <span id="debugArrow" class="transition-transform duration-300" data-icon="chevron-up" data-icon-class="w-3.5 h-3.5"></span>
-    </button>
   </div>
 
   <div id="debugContainer" class="fixed bottom-0 left-0 w-full bg-black/95 backdrop-blur-md z-50 transition-transform duration-300 ease-in-out translate-y-full rounded-t-2xl shadow-[0_-10px_40px_rgba(0,0,0,0.3)] border-t border-slate-700 flex flex-col">
@@ -278,33 +364,35 @@
     <div id="debugConsole" class="text-green-400 font-mono text-[10px] p-4 h-48 overflow-y-auto w-full"></div>
   </div>
 
-  <div id="previewScreen" class="hidden fixed inset-0 z-[100] bg-slate-100 flex flex-col h-[100dvh]">
-    <div class="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2 shadow-sm shrink-0">
-      <div class="font-bold text-base sm:text-lg text-slate-800 flex items-center gap-2 min-w-0">
-        <span data-icon="file-text" data-icon-class="w-5 h-5 text-slate-500"></span><span id="previewTitle" class="truncate">ตรวจสอบเอกสารก่อนส่ง</span>
+  <!-- หน้าจอตรวจสอบเอกสาร PDF ก่อนยืนยันแจ้งซ่อม (ใช้ z-50 มาตรฐาน ไม่ชนกับ ftToast z-[200]) -->
+  <div id="previewScreen" class="hidden fixed inset-0 z-50 bg-slate-100 flex flex-col h-[100dvh]">
+    <div class="bg-white border-b px-4 h-[60px] flex items-center justify-between gap-2 shrink-0" style="border-color:var(--ft-line)">
+      <div class="font-semibold text-base text-slate-900 flex items-center gap-2 min-w-0">
+        <span data-icon="file-text" data-icon-class="w-5 h-5 text-brand-600"></span><span id="previewTitle" class="truncate">ตรวจสอบเอกสารก่อนส่ง</span>
       </div>
-      <button id="closePreviewBtn" aria-label="ปิด" class="text-slate-400 hover:text-slate-600 leading-none w-10 h-10 flex items-center justify-center shrink-0"><span data-icon="x" data-icon-class="w-6 h-6"></span></button>
+      <button id="closePreviewBtn" aria-label="ปิด" class="text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl leading-none w-10 h-10 flex items-center justify-center shrink-0 transition-colors"><span data-icon="x" data-icon-class="w-5 h-5"></span></button>
     </div>
     
-    <div class="flex-1 p-0 md:p-2 overflow-hidden relative bg-slate-200">
+    <div class="flex-1 p-0 md:p-3 overflow-hidden relative bg-slate-200/80">
+      <!-- ใช้สีแบรนด์ (border-brand-600) แทนสีแดงเพื่อไม่ให้ผู้ใช้เข้าใจผิดว่าเกิดข้อผิดพลาด -->
       <div id="pdfLoading" class="absolute inset-0 flex flex-col items-center justify-center bg-slate-100 z-10">
-        <div class="w-8 h-8 border-4 border-red-500 border-t-transparent rounded-full animate-spin mb-3"></div>
-        <p class="text-slate-500 text-sm">กำลังโหลดเอกสาร...</p>
+        <div class="w-9 h-9 border-4 border-brand-600 border-t-transparent rounded-full animate-spin mb-3"></div>
+        <p class="text-slate-600 text-sm font-medium">กำลังแสดงตัวอย่างเอกสาร...</p>
       </div>
-      <iframe id="pdfIframe" class="w-full h-full md:rounded-lg bg-white" src="" onload="document.getElementById('pdfLoading').classList.add('hidden')"></iframe>
+      <iframe id="pdfIframe" class="w-full h-full md:rounded-xl bg-white shadow-sm" src="" onload="document.getElementById('pdfLoading').classList.add('hidden')"></iframe>
     </div>
 
-    <div class="bg-white border-t border-slate-200 px-4 pt-4 shrink-0 shadow-[0_-4px_15px_rgba(0,0,0,0.05)] safe-b">
-      <div class="app-w flex flex-col gap-3">
-        <p id="previewPhotoNote" class="hidden text-xs text-slate-500 text-center">แนบรูป 1 รูป — เจ้าหน้าที่ดูได้ในระบบ (รูปไม่อยู่ในเอกสาร PDF)</p>
-        <button id="downloadPdfBtn" class="w-full bg-white hover:bg-slate-50 text-brand-700 border border-brand-200 font-bold text-base py-3 rounded-xl transition-all flex items-center justify-center gap-2">
-          <span data-icon="download" data-icon-class="w-5 h-5"></span> ดาวน์โหลด PDF เก็บไว้
+    <div class="bg-white border-t px-4 pt-3.5 shrink-0 shadow-[0_-4px_20px_rgba(15,23,42,0.06)] safe-b" style="border-color:var(--ft-line)">
+      <div class="app-w flex flex-col gap-2.5">
+        <p id="previewPhotoNote" class="hidden text-xs text-slate-600 text-center">แนบรูป 1 รูป — เจ้าหน้าที่ดูได้ในระบบ (รูปฝังในเอกสารเรียบร้อย)</p>
+        <button id="downloadPdfBtn" class="w-full bg-white hover:bg-brand-50 text-brand-700 border border-brand-200 font-semibold text-sm sm:text-base py-2.5 min-h-[44px] rounded-xl transition-colors flex items-center justify-center gap-2">
+          <span data-icon="download" data-icon-class="w-4 h-4"></span> ดาวน์โหลด PDF เก็บไว้
         </button>
-        <div class="flex gap-3">
-          <button id="backToEditBtn" class="w-1/2 bg-slate-100 text-slate-600 border border-slate-300 font-bold text-sm sm:text-base py-3.5 rounded-xl transition-all flex items-center justify-center gap-1.5">
+        <div class="flex gap-2.5">
+          <button id="backToEditBtn" class="w-1/2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-sm sm:text-base py-3 min-h-[48px] rounded-xl transition-colors flex items-center justify-center gap-1.5">
             <span data-icon="pencil" data-icon-class="w-4 h-4"></span> กลับไปแก้ไข
           </button>
-          <button id="confirmFromPreviewBtn" class="w-1/2 bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-bold text-sm sm:text-base py-3.5 rounded-xl transition-all shadow-lg shadow-brand-500/30 flex items-center justify-center gap-1.5">
+          <button id="confirmFromPreviewBtn" class="w-1/2 bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-semibold text-sm sm:text-base py-3 min-h-[48px] rounded-xl transition-colors shadow-md shadow-brand-600/20 flex items-center justify-center gap-1.5">
             <span data-icon="circle-check" data-icon-class="w-5 h-5"></span> ยืนยันแจ้งซ่อม
           </button>
         </div>
@@ -312,21 +400,28 @@
     </div>
   </div>
 
-  <!-- หน้าจอแจ้งซ่อมสำเร็จ — แทน alert() เพื่อให้เห็นเลขตั๋วชัดๆ และไปดูสถานะต่อได้ -->
-  <div id="successScreen" class="hidden fixed inset-0 z-[110] bg-slate-50 flex flex-col h-[100dvh]" role="dialog" aria-modal="true" aria-labelledby="successTitle">
-    <div class="flex-1 overflow-y-auto flex flex-col items-center justify-center text-center px-6 py-10">
-      <div class="w-20 h-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mb-5"><span data-icon="circle-check" data-icon-class="w-11 h-11"></span></div>
-      <h2 id="successTitle" class="text-xl font-bold text-slate-800">แจ้งซ่อมสำเร็จ</h2>
-      <p class="text-slate-500 text-sm mt-1">รหัสอ้างอิงของคุณ</p>
-      <div id="successCode" class="mt-2 text-3xl font-bold tracking-wide text-brand-700 bg-white border border-slate-200 rounded-xl px-6 py-3">TK-</div>
-      <p class="text-slate-500 text-sm mt-5 max-w-xs">รายการนี้เข้าคิวงานของเจ้าหน้าที่ IT แล้ว ติดตามสถานะได้ที่หน้าประวัติการแจ้งซ่อม</p>
+  <!-- หน้าจอแจ้งซ่อมสำเร็จ — แทน alert() เพื่อให้เห็นเลขตั๋วชัดๆ คัดลอกง่าย และไปดูสถานะต่อได้ -->
+  <div id="successScreen" class="hidden fixed inset-0 z-50 flex flex-col h-[100dvh]" style="background-color:var(--ft-page)" role="dialog" aria-modal="true" aria-labelledby="successTitle">
+    <div class="flex-1 overflow-y-auto flex flex-col items-center justify-center text-center px-4 py-8">
+      <div class="ft-card max-w-sm w-full p-6 sm:p-8 flex flex-col items-center">
+        <div class="w-16 h-16 rounded-full bg-emerald-50 text-emerald-600 ring-8 ring-emerald-50/70 flex items-center justify-center mb-5"><span data-icon="circle-check" data-icon-class="w-9 h-9"></span></div>
+        <h2 id="successTitle" class="text-xl font-semibold text-slate-900">แจ้งซ่อมสำเร็จ</h2>
+        <p class="text-slate-600 text-sm mt-1">รหัสอ้างอิงรายการของคุณ</p>
+        <div class="mt-3 flex items-center gap-2 bg-brand-50/70 border border-brand-200 rounded-xl px-4 py-2.5">
+          <div id="successCode" class="text-2xl sm:text-3xl font-bold tracking-tight text-brand-700 tabular-nums">TK-</div>
+          <button type="button" id="successCopyCodeBtn" class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-brand-200 text-brand-700 hover:bg-brand-50 text-xs font-medium transition-colors" aria-label="คัดลอกรหัสแจ้งซ่อม">
+            <span data-icon="copy" data-icon-class="w-3.5 h-3.5"></span>คัดลอก
+          </button>
+        </div>
+        <p class="text-slate-500 text-sm mt-5 leading-relaxed">รายการนี้เข้าคิวงานของเจ้าหน้าที่ IT แล้ว สามารถติดตามความคืบหน้าได้ตลอดเวลาในหน้าประวัติ</p>
+      </div>
     </div>
-    <div class="bg-white border-t border-slate-200 px-4 pt-4 shrink-0 safe-b">
-      <div class="app-w flex flex-col gap-3">
-        <button id="successHistoryBtn" class="w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-bold text-base py-3.5 rounded-xl flex items-center justify-center gap-2 min-h-[52px]">
+    <div class="bg-white border-t px-4 pt-3.5 shrink-0 safe-b" style="border-color:var(--ft-line)">
+      <div class="app-w flex flex-col gap-2.5">
+        <button id="successHistoryBtn" class="w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-semibold text-base py-3.5 rounded-xl flex items-center justify-center gap-2 min-h-[52px] transition-colors">
           <span data-icon="clipboard-list" data-icon-class="w-5 h-5"></span> ดูสถานะการแจ้งซ่อม
         </button>
-        <button id="successNewBtn" class="w-full bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold text-base py-3 rounded-xl flex items-center justify-center gap-2">
+        <button id="successNewBtn" class="w-full bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-semibold text-base py-3 rounded-xl flex items-center justify-center gap-2 min-h-[48px] transition-colors">
           <span data-icon="plus" data-icon-class="w-5 h-5"></span> แจ้งซ่อมเรื่องอื่น
         </button>
       </div>
@@ -417,11 +512,62 @@
       if (!$("description").value.trim()) e.description = "กรุณาอธิบายอาการที่พบ";
       return e;
     }
+    // ---------- ปุ่มเลือกหมวดหมู่แบบแตะครั้งเดียว (1-Tap Category Quick-Select) ----------
+    // จับคู่ชื่อหมวดหมู่กับไอคอน Lucide ที่สื่อความหมาย (ไม่ใช้ Emoji)
+    function categoryIconName(label) {
+      const clean = cleanCategory(label || '');
+      if (/ฮาร์ดแวร์|hardware/i.test(clean)) return 'monitor';
+      if (/ซอฟต์แวร์|software/i.test(clean)) return 'app-window';
+      if (/เครือข่าย|network/i.test(clean)) return 'wifi';
+      return 'circle-help';
+    }
+
+    // สร้างปุ่มเลือกหมวดหมู่ตามรายการจริงใน <select id="category"> (รองรับหมวดที่แอดมินเพิ่มใหม่จาก DB ด้วย)
+    function renderCategoryQuickGrid() {
+      const grid = $("categoryQuickGrid");
+      const sel = $("category");
+      if (!grid || !sel) return;
+      const opts = [...sel.options].filter(o => o.value);
+      grid.innerHTML = opts.map(o => {
+        const label = cleanCategory(o.textContent) || o.textContent;
+        const checked = sel.value === o.value;
+        return `
+          <button type="button" role="radio" data-cat-val="${escapeHtml(o.value)}" aria-checked="${checked}"
+                  class="cat-tile min-h-[56px] px-3 py-2.5 rounded-xl flex items-center gap-2.5 text-left cursor-pointer">
+            <span class="cat-ico w-9 h-9 rounded-lg flex items-center justify-center shrink-0">
+              ${icon(categoryIconName(o.textContent), 'w-4 h-4')}
+            </span>
+            <span class="text-sm font-medium leading-tight break-words min-w-0">${escapeHtml(label)}</span>
+          </button>`;
+      }).join('');
+      grid.querySelectorAll('.cat-tile').forEach(btn => {
+        btn.addEventListener('click', () => {
+          sel.value = btn.dataset.catVal;
+          // สั่งยิง event change เพื่อให้ระบบล้าง error และบันทึกร่าง (ft_draft) ทำงานอัตโนมัติ
+          sel.dispatchEvent(new Event('change', { bubbles: true }));
+          syncCategoryTiles();
+        });
+      });
+    }
+
+    // อัปเดตสถานะปุ่มที่ถูกเลือกให้ตรงกับค่าของ <select id="category"> เสมอ
+    function syncCategoryTiles() {
+      const grid = $("categoryQuickGrid");
+      const val = $("category") ? $("category").value : "";
+      if (!grid) return;
+      grid.querySelectorAll('.cat-tile').forEach(btn => {
+        btn.setAttribute('aria-checked', String(btn.dataset.catVal === val && val !== ''));
+      });
+    }
+
     function showFieldErrors(errs, ids) {
       (ids || FIELD_IDS).forEach(id => {
         const msg = errs[id] || "";
         $(id).classList.toggle("field-invalid", !!msg);
         $(id).setAttribute("aria-invalid", msg ? "true" : "false");
+        if (id === "category" && $("categoryQuickGrid")) {
+          $("categoryQuickGrid").classList.toggle("cat-grid-invalid", !!msg);
+        }
         $(id + "Err").textContent = msg;
         $(id + "Err").classList.toggle("hidden", !msg);
       });
@@ -429,6 +575,8 @@
     // แก้ช่องไหน ล้างข้อความผิดของช่องนั้น
     FIELD_IDS.forEach(id => ["input", "change"].forEach(ev =>
       $(id).addEventListener(ev, () => showFieldErrors({}, [id]))));
+    $("category").addEventListener("change", syncCategoryTiles);
+    renderCategoryQuickGrid();
 
     // ตรวจทั้งหน้า -> พาไปช่องแรกที่ผิด (ช่องผู้แจ้งอยู่ในกล่องที่พับได้ ต้องเปิดก่อน)
     function validateAll() {
@@ -438,6 +586,12 @@
       const first = FIELD_IDS.find(id => errs[id]);
       if (!first) return true;
       if (Object.keys(rep).length && !isEditingProfile) setProfileEditing(true);
+      if (first === "category" && $("categoryQuickGrid")) {
+        const firstTile = $("categoryQuickGrid").querySelector("button");
+        if (firstTile) firstTile.focus();
+        $("categoryQuickGrid").scrollIntoView({ block: "center", behavior: "smooth" });
+        return false;
+      }
       $(first).focus();
       $(first).scrollIntoView({ block: "center", behavior: "smooth" });
       return false;
@@ -511,6 +665,7 @@
       $("assetId").value = d.assetId || '';
       $("description").value = (d.description || '').slice(0, DETAIL_MAX);   // ร่างจากรุ่นก่อนจำกัดความยาว
       if (d.category && [...$("category").options].some(o => o.value === d.category)) $("category").value = d.category;
+      syncCategoryTiles();
       return !!((d.description || '') + (d.assetId || '')).trim();
     }
     function clearDraft() {
@@ -588,8 +743,8 @@
     });
     $("photoRemove").addEventListener("click", clearPhoto);
 
-    // หน้า "ประวัติของฉัน" — LIFF -> LIFF ต้องผ่าน liff.line.me ไม่งั้นหน้านั้นได้ token ของ LIFF app ตัวนี้แทน
-    const historyUrl = () => HISTORY_LIFF_ID ? "https://liff.line.me/" + HISTORY_LIFF_ID : "history.html";
+    // หน้า "ประวัติของฉัน" — ใช้ LIFF App ตัวเดียวทั้งระบบ จึงลิงก์ตรงไป history.html ได้เลย (ไม่ต้องวิ่งอ้อม liff.line.me)
+    const historyUrl = () => "history.html";
 
     function setupDebug() {
       const q = new URLSearchParams(location.search).get('debug');
@@ -604,32 +759,68 @@
     async function initApp() {
       try {
         await liff.init({ liffId: MY_LIFF_ID });
-        if (!liff.isLoggedIn()) { liff.login(); return; }
 
-        const profile = await liff.getProfile();
-        lineDisplayName = profile.displayName;
-        $("lineNameLabel").innerText = profile.displayName;
-        $("lineUserId").value = profile.userId;
+        // รองรับการเปิดหน้าย่อยผ่าน LIFF App ตัวเดียว (เช่น https://liff.line.me/<ID>/history.html หรือ /admin.html)
+        // เพราะ LINE พามาลงที่ index.html แล้วใช้ replaceState เปลี่ยนเฉพาะ URL โดยไม่โหลดไฟล์ปลายทางให้เอง
+        const subPath = location.pathname.replace(/\/+$/, '');
+        if (subPath === '/history.html' || subPath === '/admin.html') {
+          location.replace(subPath + location.search + location.hash);
+          return;
+        }
+        const liffState = new URLSearchParams(location.search).get('liff.state') || '';
+        if (/^\/(history|admin)\.html(\?.*)?$/.test(liffState)) {
+          location.replace(liffState);
+          return;
+        }
+
+        if (!liff.isLoggedIn()) {
+          // ในแอป LINE จะล็อกอินอัตโนมัติตั้งแต่ liff.init — ถ้ายังไม่ได้ล็อกอิน แปลว่าเปิดผิด LIFF ID
+          // ห้ามเรียก liff.login() ในแอป LINE เพราะจะค้างหน้าโหลดตลอด ให้แสดงสาเหตุทันที
+          if (liff.isInClient()) {
+            throw ftErr('LIFF ID ไม่ตรงกับ LIFF app ที่เปิดหน้านี้ — ตรวจ MY_LIFF_ID ใน config.js', 'liff');
+          }
+          liff.login({ redirectUri: location.href });
+          return;
+        }
+
+        // ตรวจ ID Token ตั้งแต่ตอนเปิดหน้า จะได้ไม่ปล่อยให้ผู้ใช้กรอกฟอร์มจนเสร็จแล้วค่อยไปพังตอนกดส่ง
+        if (!liff.getIDToken()) {
+          throw ftErr('ไม่ได้ ID Token — ตรวจว่าเปิด scope "openid" และ MY_LIFF_ID ใน config.js ถูกต้อง', 'liff');
+        }
+
+        // getProfile ต้องใช้ scope "profile" — ถ้าดึงไม่สำเร็จ ให้ใช้ข้อมูลจาก ID Token สำรอง ไม่ให้ทั้งหน้าพัง
+        const tok = (liff.getDecodedIDToken && liff.getDecodedIDToken()) || {};
+        let profile = null;
+        try { profile = await liff.getProfile(); } catch (e) { logDebug("getProfile: " + e.message); }
+        const userId = (profile && profile.userId) || tok.sub || '';
+        const displayName = (profile && profile.displayName) || tok.name || 'ผู้ใช้ LINE';
+        const pictureUrl = (profile && profile.pictureUrl) || tok.picture || '';
+        if (!userId) throw ftErr('ไม่พบรหัสผู้ใช้ LINE — กรุณาเข้าสู่ระบบใหม่', 'auth');
+
+        lineDisplayName = displayName;
+        $("lineNameLabel").innerText = displayName;
+        $("lineUserId").value = userId;
         setupDebug();   // หลัง liff.init — LIFF เพิ่งคืน query string (?debug=1) ให้หน้าเว็บตอนนี้
         // ไม่ await — ฟอร์มใช้ตัวเลือกเดิมใน HTML/แคชไปก่อนระหว่างรอ
         // เรียกก่อน restoreReporter: รายการสาขาจากแคชถูกเติมทันที (sync) สาขาที่มีแค่ใน DB จึงเลือกคืนได้
         loadMasterData();
 
         // ไม่เติมชื่อ LINE ลงช่องชื่อจริง — ใช้ชื่อจริงที่เคยกรอกไว้ ถ้าไม่เคยก็ให้ผู้ใช้กรอกเอง
-        const known = restoreReporter(profile.userId);
+        const known = restoreReporter(userId);
         syncProfileDisplay();
         $("historyLink").href = historyUrl();
-        if (restoreDraft(profile.userId)) ftToast("เติมข้อความที่พิมพ์ค้างไว้ให้แล้ว", "info");
+        if (restoreDraft(userId)) ftToast("เติมข้อความที่พิมพ์ค้างไว้ให้แล้ว", "info");
         syncDetailCount();
 
-        if (profile.pictureUrl) {
+        if (pictureUrl) {
           const img = $("profileImage");
-          img.src = profile.pictureUrl;
+          img.src = pictureUrl;
           img.classList.remove("hidden");
           $("profileFallback").classList.add("hidden");
         }
 
         $("loading").classList.add("hidden");
+        $("initErrorBox").classList.add("hidden");
         $("formContainer").classList.remove("hidden");
         // ครั้งแรก: เปิดช่องกรอกให้เลย · เคยกรอกแต่ขาดบางช่อง (เช่นสาขาที่จำไว้ถูกลบ) -> เปิด + บอกว่าขาดอะไร
         // (สาขา/ส่วนที่รอตัวเลือกจาก DB ยังไม่นับว่าขาด — ถ้าสุดท้ายไม่มีจริง ตอนกดส่งจะบอกเอง)
@@ -644,11 +835,20 @@
         const btn = $("previewBtn");
         btn.disabled = false;
         btn.innerHTML = icon("file-text", "w-5 h-5") + "สร้างเอกสารแจ้งซ่อม";
-        // ต้องตรงกับ class ตั้งต้นใน HTML (w-full / text-base sm:text-lg / min-h) เพราะบรรทัดนี้ทับ className ทั้งก้อน
-        btn.className = "w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-bold text-base sm:text-lg py-3.5 rounded-xl shadow-lg shadow-brand-500/30 transition-all flex items-center justify-center gap-2 min-h-[52px]";
+        // ต้องตรงกับ class ตั้งต้นใน HTML (w-full / text-base / py-3.5 / rounded-xl / min-h-[52px]) เพราะบรรทัดนี้ทับ className ทั้งก้อน
+        btn.className = "w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-semibold text-base py-3.5 rounded-xl shadow-md shadow-brand-600/20 transition-all flex items-center justify-center gap-2 min-h-[52px]";
       } catch (error) {
-        logDebug("ERROR: " + error.message);
-        ftAlert(error.message, { title: 'เชื่อมต่อ LINE ไม่สำเร็จ', confirmText: 'ลองใหม่' }).then(() => location.reload());
+        logDebug("ERROR: " + (error && error.message ? error.message : error));
+        const err = error instanceof Error ? error : ftErr(String(error || 'เชื่อมต่อ LINE ไม่สำเร็จ'), 'liff');
+        if (!err.ftKind) err.ftKind = 'liff';
+        $("loading").classList.add("hidden");
+        $("formContainer").classList.add("hidden");
+        $("initErrorBox").classList.remove("hidden");
+        ftErrorState($("initErrorState"), err, {
+          onRetry: () => location.reload(),
+          onLogin: () => ftRelogin(true),
+          where: 'ฟอร์มแจ้งซ่อม'
+        });
       }
     }
 
@@ -730,6 +930,7 @@
         if ($(id).value) showFieldErrors({}, [id]);
       });
       syncProfileDisplay();
+      renderCategoryQuickGrid();
       return true;
     }
 
@@ -797,7 +998,7 @@
         categoryId: parseInt($("category").value),
         issueDetail: assetId ? `[${assetId}] ${desc}` : desc,
         phone: $("inputPhone").value.trim(),                                // เจ้าหน้าที่เห็นบนบอร์ด ไม่ต้องเปิด PDF หา
-        imageData: photo ? photo.data : undefined,                          // server เก็บลง Drive เอง (ไม่รับ URL จากหน้าเว็บ)
+        imageData: photo ? photo.data : undefined,                          // server เก็บลง Supabase Storage เอง (ไม่รับ URL จากหน้าเว็บ)
         imageType: photo ? photo.type : undefined,
         docPdfUrl: null
       };
@@ -821,13 +1022,9 @@
           currentTicketPayload.docPdfUrl = response.url;
           // เลขที่จองไว้ (พิมพ์อยู่ในใบแจ้งซ่อมแล้ว) — ตอนกดยืนยันจะได้เลขนี้
           $('previewTitle').innerText = 'ตรวจสอบเอกสารก่อนส่ง' + (response.ticketId ? ' · TK-' + response.ticketId : '');
-          const previewUrl = response.url
-            .replace('/view?usp=drivesdk', '/preview')
-            .replace('/view', '/preview');
-
           $('pdfLoading').classList.remove('hidden');
           $('previewPhotoNote').classList.toggle('hidden', !photo);
-          $('pdfIframe').src = previewUrl;
+          ftShowPdf($('pdfIframe'), response.url);
           $('previewScreen').classList.remove('hidden');
         } else {
           ftToast("สร้างเอกสารไม่สำเร็จ: " + response.message, "error");
@@ -844,10 +1041,10 @@
     // ซ่อนหน้าพรีวิวอย่างเดียว (ใช้หลัง submit สำเร็จ — PDF ถูกผูกกับ ticket แล้ว ห้ามลบ)
     function hidePreview() {
       $('previewScreen').classList.add('hidden');
-      $('pdfIframe').src = "";
+      ftClearPdf($('pdfIframe'));
     }
 
-    // ยกเลิกพรีวิว: ปิดหน้า -> ลบ PDF ชั่วคราวทิ้งจาก Drive -> เคลียร์ payload
+    // ยกเลิกพรีวิว: ปิดหน้า -> ลบ PDF ชั่วคราวทิ้งจาก Supabase Storage -> เคลียร์ payload
     // (ถ้าผู้ใช้ไปกดยืนยันที่หน้าหลักภายหลัง ระบบจะสร้างเอกสารใหม่)
     function cancelPreview() {
       const tempUrl = currentTicketPayload && currentTicketPayload.docPdfUrl;
@@ -867,14 +1064,14 @@
     $("downloadPdfBtn").addEventListener("click", function () {
       const url = currentTicketPayload && currentTicketPayload.docPdfUrl;
       if (!url) { ftToast("ยังไม่มีเอกสารให้ดาวน์โหลด", "info"); return; }
-      const match = url.match(/[-\w]{25,}/); // ดึง File ID จาก URL
-      if (!match) { ftToast("ไม่พบไฟล์เอกสาร", "error"); return; }
-      const downloadUrl = "https://drive.google.com/uc?export=download&id=" + match[0];
+      const codeMatch = ($('previewTitle').innerText || '').match(/TK-\d+/);
+      const downloadUrl = ftPdfDownloadUrl(url, (codeMatch ? codeMatch[0] : 'repair-memo') + '.pdf');
+      if (!downloadUrl) { ftToast("ไม่พบไฟล์เอกสาร", "error"); return; }
       // ใน LINE ให้เปิดเบราว์เซอร์ภายนอกเพื่อให้ดาวน์โหลดได้ (in-app browser บล็อกการเซฟไฟล์)
       if (typeof liff !== 'undefined' && liff.isInClient()) {
         liff.openWindow({ url: downloadUrl, external: true });
       } else {
-        window.open(downloadUrl, "_blank");
+        window.open(downloadUrl, "_blank", "noopener");
       }
     });
 
@@ -912,6 +1109,7 @@
           form.reset();
           syncDetailCount();
           $("category").value = "";   // กันไว้อีกชั้น — ต้องกลับเป็น "-- เลือกหมวดหมู่ --" เสมอ
+          syncCategoryTiles();
           clearDraft();
           clearPhoto();
           showFieldErrors({});
@@ -934,6 +1132,7 @@
     // ยืนยันได้ที่เดียว: ในหน้าตรวจสอบเอกสาร (เอาปุ่มยืนยันบนหน้าหลักออกแล้ว)
     $("confirmFromPreviewBtn").addEventListener("click", function () { executeSubmit(this); });
 
+    $("successCopyCodeBtn")?.addEventListener("click", () => ftCopy($("successCode").innerText, "รหัสแจ้งซ่อม"));
     $("successHistoryBtn").addEventListener("click", () => { location.href = historyUrl(); });
     $("successNewBtn").addEventListener("click", () => {
       $("successScreen").classList.add("hidden");

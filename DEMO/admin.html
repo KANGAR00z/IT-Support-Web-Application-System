@@ -205,10 +205,50 @@
     #boardTools.has-error { display: none; }   /* ไม่มีข้อมูลให้กรอง */
     /* ระหว่างรอหน้าถัดไปจาก DB: จางของเดิมไว้ให้รู้ว่ากำลังโหลด (setBusy ใน admin.js) */
     .is-busy { opacity: .55; transition: opacity .15s; }
+
+    /* ===== ประตูเข้าสู่ระบบเจ้าหน้าที่ (Admin Auth Gate) ===========================
+       บังคับซ่อนคอนโซลตั้งแต่ก่อน Tailwind โหลดเสร็จ เพื่อไม่ให้กระพริบเห็น sidebar หรือข้อมูลเก่า
+       ปุ่ม LINE Login ใช้สีเขียวทางการของ LINE (#06C755) เฉพาะปุ่มนี้ตามกฎ 60-30-10 */
+    #adminShell.hidden, #adminAuthGate.hidden { display: none !important; }
+    .btn-line-login { background-color: #06C755; color: #ffffff; transition: background-color .15s, transform .1s; }
+    .btn-line-login:hover { background-color: #05b34c; }
+    .btn-line-login:active { background-color: #049f43; transform: scale(.99); }
+    .btn-line-login:disabled { opacity: .65; cursor: not-allowed; }
   </style>
 </head>
 <body class="viz-root h-[100dvh] overflow-hidden text-slate-800 flex flex-col">
 
+  <!-- ================= ประตูเข้าสู่ระบบคอนโซลเจ้าหน้าที่ (Admin Auth Gate) =================
+       แสดงการ์ดกลางจอแทนคอนโซลจนกว่าจะยืนยันตัวตนและสิทธิ์ IT/Admin จาก backend สำเร็จ
+       รองรับสถานะ checking (กำลังตรวจ), guest (รอเข้าสู่ระบบ), forbidden (ไม่มีสิทธิ์), error (เชื่อมต่อไม่ได้) -->
+  <section id="adminAuthGate" class="flex-1 overflow-y-auto flex items-center justify-center p-4 sm:p-6 safe-b" aria-live="polite">
+    <div class="w-full max-w-[420px] my-auto">
+      <div class="viz-card !p-6 sm:!p-8">
+        <!-- ส่วนหัวการ์ด: ตราสัญลักษณ์ FAST TICKET + ชื่อระบบ + หน่วยงาน -->
+        <div class="text-center pb-5 border-b" style="border-color:var(--line)">
+          <div class="w-12 h-12 rounded-2xl bg-brand-600 text-white text-xl font-semibold flex items-center justify-center shadow-sm ring-4 ring-brand-50 mx-auto">F</div>
+          <h1 class="mt-3.5 font-semibold text-xl tracking-tight" style="color:var(--ink)">FAST TICKET</h1>
+          <p class="mt-1 text-sm font-medium" style="color:var(--ink-2)">คอนโซลเจ้าหน้าที่ IT</p>
+          <p class="mt-0.5 text-xs" style="color:var(--ink-muted)">สำนักงานสรรพสามิตภาคที่ 9</p>
+        </div>
+
+        <!-- พื้นที่เนื้อหาที่เปลี่ยนตามสถานะการตรวจสอบสิทธิ์ (JS จะอัปเดตส่วนนี้) -->
+        <div id="adminAuthBody" class="pt-6">
+          <!-- สถานะเริ่มต้น checking: แสดงทันทีระหว่างรอโหลดสคริปต์และตรวจสิทธิ์ -->
+          <div class="py-6 flex flex-col items-center text-center" role="status">
+            <span class="w-12 h-12 rounded-full bg-brand-50 text-brand-600 flex items-center justify-center">
+              <span data-icon="loader-circle" data-icon-class="w-6 h-6 animate-spin"></span>
+            </span>
+            <p class="mt-4 text-sm font-medium" style="color:var(--ink)">กำลังตรวจสอบสิทธิ์การเข้าใช้งาน...</p>
+            <p class="mt-1 text-xs" style="color:var(--ink-muted)">กรุณารอสักครู่</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= คอนโซลเจ้าหน้าที่ (ซ่อนไว้จนกว่าจะผ่านการยืนยันสิทธิ์ IT/Admin) ================= -->
+  <div id="adminShell" class="hidden flex-1 flex flex-col min-h-0">
   <div class="flex flex-1 min-h-0">
 
     <!-- ================= Sidebar ================= -->
@@ -257,8 +297,12 @@
             <span class="w-8 h-8 rounded-full bg-brand-600 text-white text-xs flex items-center justify-center shrink-0 overflow-hidden" id="staffAvatar">?</span>
             <div class="text-left min-w-0">
               <div id="staffName" class="text-slate-600 truncate max-w-[5.5rem] sm:max-w-[10rem] text-sm font-medium leading-tight">เข้าสู่ระบบ LINE</div>
-              <div id="staffInfo" class="hidden text-[11px] text-slate-400 truncate max-w-[5.5rem] sm:max-w-[10rem] leading-tight"></div>
+              <div id="staffInfo" class="hidden text-[11px] text-slate-500 truncate max-w-[5.5rem] sm:max-w-[10rem] leading-tight"></div>
             </div>
+          </button>
+          <!-- ปุ่มออกจากระบบบนแถบด้านบน — แสดงเมื่อเข้าสู่ระบบแล้ว ใช้ล้างแคชและบัตรผ่านบนเครื่องส่วนกลาง -->
+          <button id="logoutBtn" type="button" title="ออกจากระบบ" aria-label="ออกจากระบบ" class="hidden h-10 px-2.5 md:px-3 inline-flex items-center justify-center gap-1.5 rounded-xl border bg-white hover:bg-red-50 hover:text-red-600 hover:border-red-200 active:bg-red-100 text-slate-600 text-xs font-medium transition-colors" style="border-color:var(--line)">
+            <span data-icon="log-out" data-icon-class="w-4 h-4"></span><span class="hidden sm:inline">ออกจากระบบ</span>
           </button>
         </div>
       </header>
@@ -286,8 +330,12 @@
            (เดิมมือถือเป็นแถวยาวเลื่อนข้าง ช่องค้นหาถูกตัดคำ และไม่รู้ว่ามีตัวกรองซ่อนอยู่ทางขวา) -->
       <div id="boardTools" class="shrink-0 bg-white border-b px-3 md:px-6 py-2.5 flex flex-col gap-2" style="border-color:var(--line)">
        <div class="flex flex-wrap items-center gap-2">
-        <input id="boardSearch" type="search" placeholder="ค้นหา รหัส / อาการ / ชื่อผู้แจ้ง" aria-label="ค้นหางาน"
-               class="flex-1 min-w-0 md:flex-none md:w-64 border border-slate-300 rounded-lg px-3 py-1.5 text-sm min-h-[40px] focus:ring-2 focus:ring-brand-500 outline-none">
+        <!-- ช่องค้นหางานพร้อมไอคอนแว่นขยาย (Lucide search) ด้านหน้า -->
+        <div class="relative flex-1 min-w-0 md:flex-none md:w-64">
+          <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" data-icon="search" data-icon-class="w-4 h-4"></span>
+          <input id="boardSearch" type="search" placeholder="ค้นหา รหัส / อาการ / ชื่อผู้แจ้ง" aria-label="ค้นหางาน"
+                 class="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-1.5 text-sm min-h-[40px] focus:ring-2 focus:ring-brand-500 outline-none">
+        </div>
         <button id="boardFilterToggle" type="button" aria-expanded="false" aria-controls="boardFilters"
                 class="md:hidden shrink-0 inline-flex items-center gap-1.5 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded-[10px] px-3 text-sm font-medium min-h-[40px]">
           <span data-icon="sliders-horizontal" data-icon-class="w-4 h-4"></span>ตัวกรอง<span id="boardFilterBadge" class="hidden min-w-[20px] h-5 px-1 rounded-full bg-brand-600 text-white text-xs leading-5 text-center"></span>
@@ -498,8 +546,11 @@
             </div>
             <!-- ช่องค้นหาเต็มความกว้างบนมือถือ (w-56 ตายตัวจะดันชิพบทบาทตกบรรทัดแปลกๆ) -->
             <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <input id="userSearch" type="text" placeholder="ค้นหาชื่อ / ตำแหน่ง / สาขา..."
-                     class="border border-slate-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none w-full sm:w-56">
+              <div class="relative w-full sm:w-60">
+                <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" data-icon="search" data-icon-class="w-4 h-4"></span>
+                <input id="userSearch" type="text" placeholder="ค้นหาชื่อ / ตำแหน่ง / สาขา..."
+                       class="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-2 sm:py-1.5 text-sm min-h-[40px] focus:ring-2 focus:ring-brand-500 outline-none">
+              </div>
               <div id="roleChips" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
             </div>
           </div>
@@ -553,8 +604,11 @@
               <div class="viz-sub">รวมประวัติและวิธีแก้ไขปัญหาจากตั๋วที่ปิดงานแล้ว · บันทึกอัตโนมัติตอนปิดงานบนตารางงาน IT</div>
             </div>
             <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-              <input id="kbSearchInput" type="text" placeholder="ค้นหาอาการ / วิธีแก้ไข..."
-                     class="border border-slate-300 rounded-lg px-3 py-2 sm:py-1.5 text-sm focus:ring-2 focus:ring-brand-500 outline-none w-full sm:w-56">
+              <div class="relative w-full sm:w-60">
+                <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" data-icon="search" data-icon-class="w-4 h-4"></span>
+                <input id="kbSearchInput" type="text" placeholder="ค้นหาอาการ / วิธีแก้ไข..."
+                       class="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-2 sm:py-1.5 text-sm min-h-[40px] focus:ring-2 focus:ring-brand-500 outline-none">
+              </div>
               <div id="kbCatChips" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
             </div>
           </div>
@@ -622,112 +676,113 @@
   </div>
 
   <!-- ================= แถบเมนูล่าง (เฉพาะมือถือ) =================
-       ใช้ class "nav-item" เหมือน sidebar -> ตัว JS เดิม (querySelectorAll('.nav-item'))
-       ผูก event + toggle .active ให้ทั้งสองชุดอัตโนมัติ ไม่ต้องแก้ลอจิกสลับหน้า -->
-  <nav id="tabBar" class="md:hidden shrink-0 bg-white border-t border-slate-200 grid grid-cols-6 safe-b">
-    <a data-view="dashboard" class="nav-item tab-item flex flex-col items-center gap-0.5 py-1.5 cursor-pointer select-none">
-      <span class="tab-ico text-base leading-none px-3 py-1 rounded-full" data-icon="layout-dashboard" data-icon-class="w-5 h-5"></span>
-      <span class="text-[11px] font-medium">แดชบอร์ด</span></a>
-    <a data-view="board" class="nav-item tab-item flex flex-col items-center gap-0.5 py-1.5 cursor-pointer select-none">
-      <span class="tab-ico text-base leading-none px-3 py-1 rounded-full" data-icon="square-kanban" data-icon-class="w-5 h-5"></span>
-      <span class="text-[11px] font-medium">ตารางงาน</span></a>
-    <a data-view="kb" class="nav-item tab-item flex flex-col items-center gap-0.5 py-1.5 cursor-pointer select-none">
-      <span class="tab-ico text-base leading-none px-3 py-1 rounded-full" data-icon="clipboard-list" data-icon-class="w-5 h-5"></span>
-      <span class="text-[11px] font-medium">ประวัติ</span></a>
-    <a data-view="users" class="nav-item tab-item flex flex-col items-center gap-0.5 py-1.5 cursor-pointer select-none">
-      <span class="tab-ico text-base leading-none px-3 py-1 rounded-full" data-icon="users" data-icon-class="w-5 h-5"></span>
-      <span class="text-[11px] font-medium">ผู้ใช้งาน</span></a>
-    <a data-view="master" class="nav-item tab-item flex flex-col items-center gap-0.5 py-1.5 cursor-pointer select-none">
-      <span class="tab-ico text-base leading-none px-3 py-1 rounded-full" data-icon="database" data-icon-class="w-5 h-5"></span>
-      <span class="text-[11px] font-medium">ข้อมูลหลัก</span></a>
-    <a data-view="settings" class="nav-item tab-item flex flex-col items-center gap-0.5 py-1.5 cursor-pointer select-none">
-      <span class="tab-ico text-base leading-none px-3 py-1 rounded-full" data-icon="settings" data-icon-class="w-5 h-5"></span>
-      <span class="text-[11px] font-medium">ตั้งค่า</span></a>
+       ใช้ flex + flex-1 เพื่อให้เมนูที่มองเห็นแบ่งพื้นที่เท่ากันอัตโนมัติ (ทั้งตอนเป็นแอดมิน 6 ปุ่ม และ IT 5 ปุ่ม)
+       ใช้ class "nav-item" เหมือน sidebar -> ตัว JS เดิม (querySelectorAll('.nav-item')) ผูก event + toggle .active ให้ครบ -->
+  <nav id="tabBar" class="md:hidden shrink-0 bg-white/95 backdrop-blur border-t flex items-stretch safe-b" style="border-color:var(--line)">
+    <a data-view="dashboard" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
+      <span class="tab-ico text-base leading-none px-2.5 py-1 rounded-full" data-icon="layout-dashboard" data-icon-class="w-5 h-5"></span>
+      <span class="text-[10.5px] leading-tight font-medium truncate max-w-full">แดชบอร์ด</span></a>
+    <a data-view="board" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
+      <span class="tab-ico text-base leading-none px-2.5 py-1 rounded-full" data-icon="square-kanban" data-icon-class="w-5 h-5"></span>
+      <span class="text-[10.5px] leading-tight font-medium truncate max-w-full">ตารางงาน</span></a>
+    <a data-view="kb" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
+      <span class="tab-ico text-base leading-none px-2.5 py-1 rounded-full" data-icon="clipboard-list" data-icon-class="w-5 h-5"></span>
+      <span class="text-[10.5px] leading-tight font-medium truncate max-w-full">ประวัติ</span></a>
+    <a data-view="users" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
+      <span class="tab-ico text-base leading-none px-2.5 py-1 rounded-full" data-icon="users" data-icon-class="w-5 h-5"></span>
+      <span class="text-[10.5px] leading-tight font-medium truncate max-w-full">ผู้ใช้</span></a>
+    <a data-view="master" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
+      <span class="tab-ico text-base leading-none px-2.5 py-1 rounded-full" data-icon="database" data-icon-class="w-5 h-5"></span>
+      <span class="text-[10.5px] leading-tight font-medium truncate max-w-full">ข้อมูลหลัก</span></a>
+    <a data-view="settings" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
+      <span class="tab-ico text-base leading-none px-2.5 py-1 rounded-full" data-icon="settings" data-icon-class="w-5 h-5"></span>
+      <span class="text-[10.5px] leading-tight font-medium truncate max-w-full">ตั้งค่า</span></a>
   </nav>
+  </div> <!-- จบ #adminShell -->
 
   <!-- ================= Close-ticket Modal (ผูกกับ Knowledge Base) ================= -->
   <!-- มือถือ: ชิดล่างเป็น bottom sheet (นิ้วโป้งถึง + ไม่โดนคีย์บอร์ดดันจนล้น) · จอใหญ่: กลางจอเหมือนเดิม -->
-  <div id="closeModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-white rounded-t-2xl sm:rounded-xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b">
-      <div class="px-5 py-4 border-b border-slate-200">
-        <div class="font-bold text-slate-800 flex items-center gap-2"><span data-icon="circle-check" data-icon-class="w-5 h-5 text-emerald-600"></span>ปิดงาน</div>
-        <div class="text-xs text-slate-500 mt-0.5">บันทึกวิธีแก้ไขปัญหา (ถ้ามี) เพื่อเก็บเป็นประวัติให้เจ้าหน้าที่คนอื่นค้นหาได้ภายหลัง</div>
+  <div id="closeModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b border border-slate-200/80">
+      <div class="px-5 py-4 border-b" style="border-color:var(--line)">
+        <div class="font-semibold text-slate-900 flex items-center gap-2"><span data-icon="circle-check" data-icon-class="w-5 h-5 text-emerald-600"></span>ปิดงาน</div>
+        <div class="text-xs mt-0.5" style="color:var(--ink-muted)">บันทึกวิธีแก้ไขปัญหา (ถ้ามี) เพื่อเก็บเป็นประวัติให้เจ้าหน้าที่คนอื่นค้นหาได้ภายหลัง</div>
       </div>
       <div class="p-5">
-        <label class="text-xs font-medium text-slate-500">วิธีแก้ไขปัญหา (ไม่บังคับ)</label>
+        <label class="text-xs font-medium" style="color:var(--ink-2)">วิธีแก้ไขปัญหา (ไม่บังคับ)</label>
         <textarea id="closeResolution" rows="4" placeholder="เช่น เปลี่ยนสาย HDMI ใหม่, รีสตาร์ทเราเตอร์แล้วตั้งค่า DNS ใหม่..."
                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1.5 resize-none focus:ring-2 focus:ring-brand-500 outline-none"></textarea>
       </div>
       <!-- ปุ่ม 3 อันรวมกันกว้างเกิน 360px -> มือถือเรียงแนวตั้ง
            flex-col-reverse: ปุ่มหลัก (อันสุดท้ายใน DOM) ขึ้นไปอยู่บนสุดบนมือถือ -->
       <div class="px-4 sm:px-5 pb-5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
-        <button id="closeCancelBtn" class="px-4 py-3 sm:py-2 rounded-lg text-sm font-medium text-slate-500 hover:bg-slate-100">ยกเลิก</button>
-        <button id="closeSkipBtn" class="px-4 py-3 sm:py-2 rounded-lg text-sm font-medium text-slate-600 border border-slate-300 hover:bg-slate-50">ปิดงานโดยไม่บันทึก</button>
-        <button id="closeConfirmBtn" class="px-4 py-3 sm:py-2 rounded-lg text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700">บันทึกและปิดงาน</button>
+        <button id="closeCancelBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">ยกเลิก</button>
+        <button id="closeSkipBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-medium text-slate-700 border hover:bg-slate-50 transition-colors" style="border-color:var(--line-strong)">ปิดงานโดยไม่บันทึก</button>
+        <button id="closeConfirmBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-semibold text-white bg-emerald-600 hover:bg-emerald-700 transition-colors">บันทึกและปิดงาน</button>
       </div>
     </div>
   </div>
 
   <!-- ================= KB Edit Modal (แก้ไขบทความฐานความรู้) ================= -->
-  <div id="kbEditModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-white rounded-t-2xl sm:rounded-xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b">
-      <div class="px-5 py-4 border-b border-slate-200">
-        <div class="font-bold text-slate-800 flex items-center gap-2"><span data-icon="pencil" data-icon-class="w-5 h-5 text-brand-600"></span>แก้ไขวิธีแก้ไขปัญหา</div>
-        <div class="text-xs text-slate-500 mt-0.5">แก้ไขวิธีแก้ไขปัญหาที่บันทึกไว้ · ตั๋วต้นฉบับจะไม่ถูกกระทบ</div>
+  <div id="kbEditModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b border border-slate-200/80">
+      <div class="px-5 py-4 border-b" style="border-color:var(--line)">
+        <div class="font-semibold text-slate-900 flex items-center gap-2"><span data-icon="pencil" data-icon-class="w-5 h-5 text-brand-600"></span>แก้ไขวิธีแก้ไขปัญหา</div>
+        <div class="text-xs mt-0.5" style="color:var(--ink-muted)">แก้ไขวิธีแก้ไขปัญหาที่บันทึกไว้ · ตั๋วต้นฉบับจะไม่ถูกกระทบ</div>
       </div>
       <div class="p-5 space-y-3">
         <div>
-          <label class="text-xs font-medium text-slate-500">ตั๋วต้นฉบับ</label>
-          <div id="kbEditTicketInfo" class="text-sm text-slate-700 mt-0.5"></div>
+          <label class="text-xs font-medium" style="color:var(--ink-2)">ตั๋วต้นฉบับ</label>
+          <div id="kbEditTicketInfo" class="text-sm text-slate-800 mt-0.5"></div>
         </div>
         <div>
-          <label class="text-xs font-medium text-slate-500">วิธีแก้ไขปัญหา</label>
+          <label class="text-xs font-medium" style="color:var(--ink-2)">วิธีแก้ไขปัญหา</label>
           <textarea id="kbEditResolution" rows="5" placeholder="ระบุวิธีแก้ไขปัญหา..."
                     class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1.5 resize-none focus:ring-2 focus:ring-brand-500 outline-none"></textarea>
         </div>
       </div>
       <div class="px-4 sm:px-5 pb-5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
-        <button id="kbEditCancelBtn" class="px-4 py-3 sm:py-2 rounded-lg text-sm font-medium text-slate-500 hover:bg-slate-100">ยกเลิก</button>
-        <button id="kbEditSaveBtn" class="px-4 py-3 sm:py-2 rounded-lg text-sm font-bold text-white bg-brand-600 hover:bg-brand-700">บันทึกการแก้ไข</button>
+        <button id="kbEditCancelBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">ยกเลิก</button>
+        <button id="kbEditSaveBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors">บันทึกการแก้ไข</button>
       </div>
     </div>
   </div>
 
   <!-- ================= Master Data Modal (เพิ่ม/แก้ไข) ================= -->
-  <div id="masterModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
-    <div class="bg-white rounded-t-2xl sm:rounded-xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b">
-      <div class="px-5 py-4 border-b border-slate-200">
-        <div id="masterModalTitle" class="font-bold text-slate-800 flex items-center gap-2">เพิ่มข้อมูล</div>
-        <div id="masterModalSub" class="text-xs text-slate-500 mt-0.5"></div>
+  <div id="masterModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+    <div class="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b border border-slate-200/80">
+      <div class="px-5 py-4 border-b" style="border-color:var(--line)">
+        <div id="masterModalTitle" class="font-semibold text-slate-900 flex items-center gap-2">เพิ่มข้อมูล</div>
+        <div id="masterModalSub" class="text-xs mt-0.5" style="color:var(--ink-muted)"></div>
       </div>
       <div class="p-5 space-y-3">
         <!-- สาขา: เลือกพื้นที่ก่อน ชื่อจะเติมคำนำหน้า (ชื่อพื้นที่) ให้ — backend บังคับว่าชื่อต้องขึ้นต้นด้วยชื่อพื้นที่ -->
         <div id="masterOfficeRow">
-          <label for="masterOffice" class="text-xs font-medium text-slate-500">อยู่ในพื้นที่</label>
+          <label for="masterOffice" class="text-xs font-medium" style="color:var(--ink-2)">อยู่ในพื้นที่</label>
           <select id="masterOffice"
                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1.5 bg-white focus:ring-2 focus:ring-brand-500 outline-none"></select>
         </div>
         <div id="masterParentRow">
-          <label for="masterParent" class="text-xs font-medium text-slate-500">สังกัด</label>
+          <label for="masterParent" class="text-xs font-medium" style="color:var(--ink-2)">สังกัด</label>
           <select id="masterParent"
                   class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1.5 bg-white focus:ring-2 focus:ring-brand-500 outline-none"></select>
         </div>
         <div>
-          <label for="masterName" class="text-xs font-medium text-slate-500">ชื่อ</label>
+          <label for="masterName" class="text-xs font-medium" style="color:var(--ink-2)">ชื่อ</label>
           <input id="masterName" type="text" maxlength="100"
                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1.5 focus:ring-2 focus:ring-brand-500 outline-none">
           <div id="masterNameHint" class="hidden text-xs mt-1" style="color:var(--ink-muted)"></div>
         </div>
         <div id="masterProvinceRow">
-          <label for="masterProvince" class="text-xs font-medium text-slate-500">จังหวัด</label>
+          <label for="masterProvince" class="text-xs font-medium" style="color:var(--ink-2)">จังหวัด</label>
           <input id="masterProvince" type="text" maxlength="100"
                  class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1.5 focus:ring-2 focus:ring-brand-500 outline-none">
         </div>
         <div id="masterFormError" class="hidden text-xs text-red-600"></div>
       </div>
       <div class="px-4 sm:px-5 pb-5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
-        <button id="masterCancelBtn" class="px-4 py-3 sm:py-2 rounded-lg text-sm font-medium text-slate-500 hover:bg-slate-100">ยกเลิก</button>
-        <button id="masterSaveBtn" class="px-4 py-3 sm:py-2 rounded-lg text-sm font-bold text-white bg-brand-600 hover:bg-brand-700">บันทึก</button>
+        <button id="masterCancelBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">ยกเลิก</button>
+        <button id="masterSaveBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors">บันทึก</button>
       </div>
     </div>
   </div>
@@ -735,7 +790,7 @@
   <!-- ================= รายละเอียดตั๋ว (กดที่การ์ดบนบอร์ด) =================
        มือถือ: bottom sheet · จอใหญ่: แผงด้านขวา (ยังเห็นบอร์ดด้านหลัง)
        z-40 ต่ำกว่า modal ปิดงาน/PDF (z-50) — กดจากแผงนี้แล้ว modal เหล่านั้นขึ้นทับได้ -->
-  <div id="ticketDrawer" class="hidden fixed inset-0 z-40 bg-black/40 flex items-end md:items-stretch md:justify-end" role="dialog" aria-modal="true" aria-labelledby="tdTitle">
+  <div id="ticketDrawer" class="hidden fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px] flex items-end md:items-stretch md:justify-end" role="dialog" aria-modal="true" aria-labelledby="tdTitle">
     <div class="bg-white w-full md:w-[440px] max-h-[92dvh] md:max-h-none md:h-full rounded-t-2xl md:rounded-none shadow-2xl flex flex-col safe-b">
       <div class="flex items-start justify-between gap-3 px-5 pt-4 pb-3 border-b" style="border-color:var(--line)">
         <div class="min-w-0">
@@ -745,7 +800,7 @@
           </div>
           <div id="tdSub" class="text-xs mt-0.5" style="color:var(--ink-muted)"></div>
         </div>
-        <button id="tdClose" type="button" aria-label="ปิดรายละเอียด" class="w-10 h-10 -mr-2 shrink-0 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"><span data-icon="x" data-icon-class="w-5 h-5"></span></button>
+        <button id="tdClose" type="button" aria-label="ปิดรายละเอียด" class="w-10 h-10 -mr-2 shrink-0 flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors"><span data-icon="x" data-icon-class="w-5 h-5"></span></button>
       </div>
       <div id="tdBody" class="flex-1 overflow-y-auto px-5 py-4 space-y-4"></div>
       <div id="tdActions" class="shrink-0 px-5 py-3 border-t flex flex-wrap items-center gap-2" style="border-color:var(--line)"></div>
@@ -754,13 +809,13 @@
 
   <!-- ================= PDF Modal ================= -->
   <!-- มือถือ: เต็มจอ (iframe PDF เล็กกว่านี้อ่านไม่ออก) · จอใหญ่: กล่องกลางจอ -->
-  <div id="pdfModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-0 sm:p-4">
-    <div class="bg-white rounded-none sm:rounded-xl w-full max-w-3xl h-[100dvh] sm:h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
-      <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b border-slate-200">
-        <div class="font-bold flex items-center gap-2 min-w-0"><span data-icon="file-text" data-icon-class="w-5 h-5 text-slate-500"></span> <span id="pdfTitle" class="truncate">บันทึกข้อความ</span></div>
+  <div id="pdfModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-0 sm:p-4">
+    <div class="bg-white rounded-none sm:rounded-2xl w-full max-w-3xl h-[100dvh] sm:h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b" style="border-color:var(--line)">
+        <div class="font-semibold text-slate-900 flex items-center gap-2 min-w-0"><span data-icon="file-text" data-icon-class="w-5 h-5 text-brand-600"></span> <span id="pdfTitle" class="truncate">บันทึกข้อความ</span></div>
         <div class="flex items-center gap-1 shrink-0">
-          <a id="pdfOpen" target="_blank" class="text-sm text-brand-600 hover:underline px-2 py-2 inline-flex items-center gap-1">เปิดแท็บใหม่<span data-icon="external-link" data-icon-class="w-3.5 h-3.5"></span></a>
-          <button id="pdfClose" aria-label="ปิด" class="text-slate-400 hover:text-slate-700 text-2xl leading-none w-10 h-10 flex items-center justify-center"><span data-icon="x" data-icon-class="w-5 h-5"></span></button>
+          <a id="pdfOpen" target="_blank" class="text-sm font-medium text-brand-600 hover:underline px-2.5 py-2 inline-flex items-center gap-1">เปิดแท็บใหม่<span data-icon="external-link" data-icon-class="w-3.5 h-3.5"></span></a>
+          <button id="pdfClose" aria-label="ปิด" class="text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl leading-none w-10 h-10 flex items-center justify-center transition-colors"><span data-icon="x" data-icon-class="w-5 h-5"></span></button>
         </div>
       </div>
       <iframe id="pdfFrame" class="flex-1 w-full bg-slate-100" src=""></iframe>

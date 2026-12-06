@@ -12,125 +12,177 @@
        ต้องใช้ connection แบบ anonymous ไม่งั้น preconnect เปล่าประโยชน์ -->
   <link rel="preconnect" href="https://script.google.com" crossorigin>
   <link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <!-- ใช้ฟอนต์ IBM Plex Sans Thai ชุดเดียวกับหน้าแจ้งซ่อมและหน้า Admin -->
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@300;400;500;600;700&family=Sarabun:wght@400;600&display=swap" rel="stylesheet">
 
   <script src="config.js"></script>
   <script src="common.js"></script>
 
   <style>
-    body { font-family: 'Sarabun', sans-serif; background-color: #f1f5f9; }
+    /* พื้นหลังหลัก 60% ใช้ --ft-page เพื่อขับการ์ดสีขาว (30%) ให้ดูสะอาดและอ่านง่าย */
+    body {
+      font-family: 'IBM Plex Sans Thai', 'Sarabun', system-ui, sans-serif;
+      background-color: var(--ft-page, #f6f7f9);
+      color: var(--ft-ink, #0f172a);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
     @media (max-width: 767px) {
       input, select, textarea { font-size: 16px !important; }
     }
-    .safe-b { padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .safe-b { padding-bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px)); }
     .app-w { width: 100%; max-width: 640px; margin-left: auto; margin-right: auto; }
+    /* จองความกว้าง scrollbar ทั้งสองข้างบนเดสก์ท็อป เพื่อให้การ์ดตรงแนวเดียวกับปุ่มล่าง */
+    .main-scroll { scrollbar-gutter: stable both-edges; }
     .status-open { background: #fef3c7; color: #92400e; }
     .status-prog { background: #dbeafe; color: #1e40af; }
     .status-done { background: #d1fae5; color: #065f46; }
-    .status-cancel { background: #f1f5f9; color: #64748b; text-decoration: line-through; }
-    /* ตัวเลขสรุปกดเพื่อกรองได้ — ตัวที่เลือกอยู่มีกรอบสีแบรนด์ */
-    .kpi-tile[aria-pressed="true"] { border-color: var(--brand-500); box-shadow: 0 0 0 1px var(--brand-500); }
+    .status-cancel { background: #f1f5f9; color: #475569; text-decoration: line-through; }
+    /* ตัวเลขสรุปกดเพื่อกรองได้ — เมื่อเลือกอยู่จะไฮไลต์กรอบสีแบรนด์ 10% */
+    .kpi-tile { transition: border-color .15s, background-color .15s, box-shadow .15s; }
+    .kpi-tile:hover { border-color: var(--brand-300); }
+    .kpi-tile[aria-pressed="true"] {
+      border-color: var(--brand-600);
+      background-color: var(--brand-50);
+      box-shadow: 0 0 0 1px var(--brand-600);
+    }
   </style>
 </head>
 <body class="flex flex-col h-[100dvh] overflow-hidden">
 
-  <header class="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-2 z-10 shrink-0 shadow-sm">
+  <!-- ส่วนหัวหน้าประวัติ (รูปแบบเดียวกับหน้าแจ้งซ่อม) -->
+  <header class="bg-white/95 backdrop-blur border-b px-4 h-[60px] flex items-center justify-between gap-2 z-20 shrink-0" style="border-color:var(--ft-line)">
     <div class="flex items-center gap-2.5 min-w-0">
-      <div class="w-8 h-8 rounded-lg bg-brand-600 text-white font-bold flex items-center justify-center shrink-0 text-sm">F</div>
-      <div class="font-bold text-base text-slate-800 truncate">ประวัติการแจ้งซ่อม</div>
+      <div class="w-9 h-9 rounded-xl bg-brand-600 text-white font-semibold flex items-center justify-center shrink-0 text-sm shadow-sm ring-4 ring-brand-50">F</div>
+      <div class="min-w-0 leading-tight">
+        <h1 class="font-semibold text-[15px] text-slate-900 truncate">ประวัติการแจ้งซ่อม</h1>
+        <p class="text-xs text-slate-500 truncate">ติดตามสถานะงานแจ้งซ่อมของคุณ</p>
+      </div>
     </div>
     <div class="flex items-center gap-1.5 shrink-0">
-      <button id="refreshBtn" title="โหลดใหม่" aria-label="โหลดใหม่" class="w-10 h-10 flex items-center justify-center rounded-lg hover:bg-slate-100 active:bg-slate-200 text-slate-500"><span data-icon="refresh-cw" data-icon-class="w-5 h-5"></span></button>
-      <div class="flex items-center gap-2 bg-slate-100 rounded-full pl-1.5 pr-1.5 min-[400px]:pr-2.5 py-1.5 min-h-[40px]">
-        <span class="w-7 h-7 rounded-full bg-brand-600 text-white text-xs flex items-center justify-center shrink-0 overflow-hidden" id="userAvatar">?</span>
-        <span id="userName" class="hidden min-[400px]:inline text-slate-600 text-sm font-medium truncate max-w-[6rem]">...</span>
+      <button id="refreshBtn" title="โหลดใหม่" aria-label="โหลดใหม่" class="w-10 h-10 flex items-center justify-center rounded-xl border border-slate-200 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-600 transition-colors"><span data-icon="refresh-cw" data-icon-class="w-4 h-4"></span></button>
+      <div class="flex items-center gap-2 bg-slate-50 border border-slate-200 rounded-full pl-1 pr-1 min-[400px]:pr-3 py-1 min-h-[40px]">
+        <span class="w-7 h-7 rounded-full bg-brand-600 text-white text-xs font-semibold flex items-center justify-center shrink-0 overflow-hidden" id="userAvatar">?</span>
+        <span id="userName" class="hidden min-[400px]:inline text-slate-700 text-xs font-medium truncate max-w-[6rem]">...</span>
       </div>
     </div>
   </header>
 
-  <div id="loading" class="flex-1 overflow-hidden" role="status" aria-label="กำลังโหลดข้อมูล">
-    <div class="app-w px-3 py-4 space-y-2.5">
-      <div class="grid grid-cols-3 gap-2">
-        <div class="bg-white rounded-xl p-3 border border-slate-100 space-y-2 flex flex-col items-center"><div class="animate-pulse bg-slate-200 rounded h-3 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-5 w-6"></div></div>
-        <div class="bg-white rounded-xl p-3 border border-slate-100 space-y-2 flex flex-col items-center"><div class="animate-pulse bg-slate-200 rounded h-3 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-5 w-6"></div></div>
-        <div class="bg-white rounded-xl p-3 border border-slate-100 space-y-2 flex flex-col items-center"><div class="animate-pulse bg-slate-200 rounded h-3 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-5 w-6"></div></div>
+  <!-- โครงร่างขณะโหลด (Skeleton) ใช้การ์ด .ft-card ให้สอดคล้องกับหน้าจริง -->
+  <div id="loading" class="main-scroll flex-1 overflow-hidden" role="status" aria-label="กำลังโหลดข้อมูล">
+    <div class="app-w px-3.5 sm:px-5 py-4 space-y-3">
+      <div class="grid grid-cols-3 gap-2.5">
+        <div class="ft-card p-3 space-y-2"><div class="animate-pulse bg-slate-200 rounded h-3 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-6 w-8"></div></div>
+        <div class="ft-card p-3 space-y-2"><div class="animate-pulse bg-slate-200 rounded h-3 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-6 w-8"></div></div>
+        <div class="ft-card p-3 space-y-2"><div class="animate-pulse bg-slate-200 rounded h-3 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-6 w-8"></div></div>
       </div>
-      <div class="bg-white rounded-xl border border-slate-100 p-4 space-y-2.5"><div class="flex justify-between"><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-4 w-14"></div></div><div class="animate-pulse bg-slate-200 rounded h-3 w-full"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-2/3"></div><div class="pt-1"><div class="animate-pulse bg-slate-200 rounded h-3 w-24"></div></div></div><div class="bg-white rounded-xl border border-slate-100 p-4 space-y-2.5"><div class="flex justify-between"><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-4 w-14"></div></div><div class="animate-pulse bg-slate-200 rounded h-3 w-full"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-2/3"></div><div class="pt-1"><div class="animate-pulse bg-slate-200 rounded h-3 w-24"></div></div></div><div class="bg-white rounded-xl border border-slate-100 p-4 space-y-2.5"><div class="flex justify-between"><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-4 w-14"></div></div><div class="animate-pulse bg-slate-200 rounded h-3 w-full"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-2/3"></div><div class="pt-1"><div class="animate-pulse bg-slate-200 rounded h-3 w-24"></div></div></div>
+      <div class="ft-card p-4 space-y-2.5"><div class="flex justify-between"><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div></div><div class="animate-pulse bg-slate-200 rounded h-3 w-full"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-2/3"></div><div class="pt-1"><div class="animate-pulse bg-slate-200 rounded h-3 w-24"></div></div></div>
+      <div class="ft-card p-4 space-y-2.5"><div class="flex justify-between"><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div></div><div class="animate-pulse bg-slate-200 rounded h-3 w-full"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-2/3"></div><div class="pt-1"><div class="animate-pulse bg-slate-200 rounded h-3 w-24"></div></div></div>
+      <div class="ft-card p-4 space-y-2.5"><div class="flex justify-between"><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div><div class="animate-pulse bg-slate-200 rounded h-4 w-16"></div></div><div class="animate-pulse bg-slate-200 rounded h-3 w-full"></div><div class="animate-pulse bg-slate-200 rounded h-3 w-2/3"></div><div class="pt-1"><div class="animate-pulse bg-slate-200 rounded h-3 w-24"></div></div></div>
     </div>
   </div>
 
-  <div id="loginScreen" class="hidden flex-1 flex flex-col items-center justify-center p-10 text-center">
-    <div class="w-16 h-16 rounded-full bg-brand-50 text-brand-600 flex items-center justify-center mb-4"><span data-icon="lock" data-icon-class="w-8 h-8"></span></div>
-    <div class="text-slate-700 font-bold text-lg mb-1">เข้าสู่ระบบด้วย LINE</div>
-    <div class="text-slate-400 text-sm mb-6">กรุณาล็อกอินเพื่อดูประวัติการแจ้งซ่อมของคุณ</div>
-    <button id="loginBtn" class="bg-[#06C755] text-white px-8 py-3 rounded-xl font-bold text-base hover:bg-[#05b04c] active:bg-[#049a42] shadow-md flex items-center gap-2">
-      <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 5.94 2 10.7c0 2.66 1.46 5.03 3.77 6.65l-.97 3.56c-.07.26.23.47.46.32l4.13-2.48c.84.15 1.71.25 2.61.25 5.52 0 10-3.94 10-8.7S17.52 2 12 2z"/></svg>
-      LINE Login
-    </button>
-    <div class="text-slate-400 text-xs mt-4">หรือเปิดผ่านแอป LINE เพื่อเข้าใช้งานอัตโนมัติ</div>
+  <!-- หน้าเข้าสู่ระบบ (กรณีเปิดผ่านเบราว์เซอร์ภายนอก) — ใช้การ์ดกลางจอสไตล์เดียวกับ Admin Auth Gate -->
+  <div id="loginScreen" class="hidden flex-1 overflow-y-auto flex items-center justify-center p-4 sm:p-6 safe-b">
+    <div class="ft-card max-w-[400px] w-full p-6 sm:p-8 text-center">
+      <div class="pb-5 border-b border-slate-100">
+        <div class="w-12 h-12 rounded-2xl bg-brand-600 text-white text-xl font-semibold flex items-center justify-center shadow-sm ring-4 ring-brand-50 mx-auto">F</div>
+        <div class="mt-3.5 text-slate-900 font-semibold text-lg">FAST TICKET</div>
+        <div class="text-slate-600 text-sm font-medium mt-0.5">ประวัติการแจ้งซ่อมของคุณ</div>
+        <div class="text-slate-500 text-xs mt-1">กรุณาเข้าสู่ระบบด้วย LINE เพื่อติดตามสถานะงานแจ้งซ่อม</div>
+      </div>
+      <div class="pt-6">
+        <!-- ปุ่ม LINE Login ใช้สีเขียวทางการของ LINE (#06C755) -->
+        <button id="loginBtn" class="w-full min-h-[48px] bg-[#06C755] text-white px-6 py-3 rounded-xl font-semibold text-sm sm:text-base hover:bg-[#05b04c] active:bg-[#049a42] shadow-sm inline-flex items-center justify-center gap-2 transition-colors">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 5.94 2 10.7c0 2.66 1.46 5.03 3.77 6.65l-.97 3.56c-.07.26.23.47.46.32l4.13-2.48c.84.15 1.71.25 2.61.25 5.52 0 10-3.94 10-8.7S17.52 2 12 2z"/></svg>
+          เข้าสู่ระบบด้วย LINE
+        </button>
+        <p class="text-slate-500 text-xs mt-3.5">หรือเปิดผ่านเมนูในแอป LINE เพื่อเข้าใช้งานอัตโนมัติ</p>
+        <div class="mt-5 pt-4 border-t border-slate-100 text-xs text-slate-500">
+          ต้องการแจ้งซ่อมอุปกรณ์?
+          <a href="index.html" class="ml-1 font-semibold text-brand-600 hover:text-brand-700 hover:underline inline-flex items-center gap-1">
+            ไปหน้าแจ้งซ่อม<span data-icon="arrow-right" data-icon-class="w-3.5 h-3.5"></span>
+          </a>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- โหลดไม่สำเร็จ: ไอคอน + สาเหตุ + คำแนะนำ ตามประเภทปัญหา (ftErrorState ใน common.js — ชุดเดียวกับหน้า admin) -->
-  <div id="errorBox" class="hidden flex-1 overflow-y-auto">
-    <div id="errorState" class="app-w px-4"></div>
+  <div id="errorBox" class="hidden main-scroll flex-1 overflow-y-auto">
+    <div id="errorState" class="app-w px-3.5 sm:px-5 py-4"></div>
   </div>
 
-  <div id="content" class="hidden flex-1 overflow-y-auto">
-    <div class="app-w px-3 py-4 space-y-2.5">
+  <div id="content" class="hidden main-scroll flex-1 overflow-y-auto">
+    <div class="app-w px-3.5 sm:px-5 py-4 space-y-3">
 
       <!-- กำลังอัปเดต / อัปเดตไม่สำเร็จ ขณะโชว์ข้อมูลที่จำไว้ในเครื่อง — กดเพื่อลองใหม่ -->
-      <button id="staleBar" type="button" class="hidden w-full text-left text-xs rounded-lg px-3 py-2 flex items-center gap-2 border">
+      <button id="staleBar" type="button" class="hidden w-full text-left text-xs rounded-xl px-3.5 py-2.5 flex items-center gap-2 border">
         <span id="staleIcon" class="shrink-0"></span><span id="staleText" class="min-w-0"></span>
       </button>
 
-      <!-- กดตัวเลขเพื่อดูเฉพาะสถานะนั้น (กดซ้ำ = ดูทั้งหมด) -->
-      <div class="grid grid-cols-3 gap-2" role="group" aria-label="กรองตามสถานะ">
-        <button type="button" data-status="1" aria-pressed="false" class="kpi-tile bg-white rounded-xl p-3 text-center border border-slate-100 transition-shadow">
-          <div class="text-xs text-amber-700 font-medium">รอรับเรื่อง</div>
-          <div id="kpiOpen" class="text-xl font-bold text-slate-800 mt-0.5">0</div>
+      <!-- แผงสรุปสถานะและตัวกรอง: ใช้ทั้งจุดสี + ไอคอน Lucide + ข้อความ (ไม่ใช้สีอย่างเดียวในการสื่อความหมาย) -->
+      <div class="grid grid-cols-3 gap-2.5" role="group" aria-label="กรองตามสถานะ">
+        <button type="button" data-status="1" aria-pressed="false" class="kpi-tile ft-card p-3 text-left sm:text-center cursor-pointer">
+          <div class="flex items-center sm:justify-center gap-1.5 text-xs font-medium text-slate-600">
+            <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>
+            <span data-icon="clock" data-icon-class="w-3.5 h-3.5 text-amber-600 hidden min-[380px]:inline"></span>
+            <span class="truncate">รอรับเรื่อง</span>
+          </div>
+          <div id="kpiOpen" class="text-xl sm:text-2xl font-semibold text-slate-900 mt-1 tabular-nums">0</div>
         </button>
-        <button type="button" data-status="2" aria-pressed="false" class="kpi-tile bg-white rounded-xl p-3 text-center border border-slate-100 transition-shadow">
-          <div class="text-xs text-blue-700 font-medium">กำลังดำเนินการ</div>
-          <div id="kpiProg" class="text-xl font-bold text-slate-800 mt-0.5">0</div>
+        <button type="button" data-status="2" aria-pressed="false" class="kpi-tile ft-card p-3 text-left sm:text-center cursor-pointer">
+          <div class="flex items-center sm:justify-center gap-1.5 text-xs font-medium text-slate-600">
+            <span class="w-2 h-2 rounded-full bg-blue-600 shrink-0" aria-hidden="true"></span>
+            <span data-icon="wrench" data-icon-class="w-3.5 h-3.5 text-blue-600 hidden min-[380px]:inline"></span>
+            <span class="truncate">กำลังดำเนินการ</span>
+          </div>
+          <div id="kpiProg" class="text-xl sm:text-2xl font-semibold text-slate-900 mt-1 tabular-nums">0</div>
         </button>
-        <button type="button" data-status="3" aria-pressed="false" class="kpi-tile bg-white rounded-xl p-3 text-center border border-slate-100 transition-shadow">
-          <div class="text-xs text-emerald-700 font-medium">เสร็จสิ้น</div>
-          <div id="kpiDone" class="text-xl font-bold text-slate-800 mt-0.5">0</div>
+        <button type="button" data-status="3" aria-pressed="false" class="kpi-tile ft-card p-3 text-left sm:text-center cursor-pointer">
+          <div class="flex items-center sm:justify-center gap-1.5 text-xs font-medium text-slate-600">
+            <span class="w-2 h-2 rounded-full bg-emerald-600 shrink-0" aria-hidden="true"></span>
+            <span data-icon="circle-check" data-icon-class="w-3.5 h-3.5 text-emerald-600 hidden min-[380px]:inline"></span>
+            <span class="truncate">เสร็จสิ้น</span>
+          </div>
+          <div id="kpiDone" class="text-xl sm:text-2xl font-semibold text-slate-900 mt-1 tabular-nums">0</div>
         </button>
       </div>
 
-      <div id="filterNote" class="hidden flex items-center justify-between gap-2 text-sm text-slate-600 px-1">
-        <span id="filterText"></span>
-        <button type="button" id="filterClear" class="text-brand-700 font-medium px-2 min-h-[36px]">ดูทั้งหมด</button>
+      <!-- แถบแจ้งสถานะตัวกรองที่กำลังใช้งาน -->
+      <div id="filterNote" class="hidden flex items-center justify-between gap-2 text-xs sm:text-sm text-slate-700 bg-white border border-brand-200 rounded-xl px-3.5 py-2 shadow-xs">
+        <span id="filterText" class="font-medium"></span>
+        <button type="button" id="filterClear" class="text-brand-700 hover:bg-brand-50 font-semibold px-2.5 rounded-lg min-h-[36px] transition-colors shrink-0">ดูทั้งหมด</button>
       </div>
 
-      <div id="ticketList" class="space-y-2.5"></div>
+      <div id="ticketList" class="space-y-3"></div>
 
-      <div id="emptyState" class="hidden py-12 text-center">
-        <div class="w-14 h-14 mx-auto rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mb-3"><span data-icon="inbox" data-icon-class="w-7 h-7"></span></div>
-        <div class="text-slate-500 text-sm">ยังไม่มีประวัติการแจ้งซ่อม</div>
-        <div class="text-slate-400 text-xs mt-1">เมื่อคุณแจ้งซ่อม รายการจะปรากฏที่นี่</div>
+      <!-- หน้าว่างกรณีผู้ใช้ยังไม่เคยแจ้งซ่อม -->
+      <div id="emptyState" class="hidden ft-card py-12 px-6 text-center">
+        <div class="w-14 h-14 mx-auto rounded-full bg-slate-100 text-slate-500 flex items-center justify-center mb-3.5"><span data-icon="inbox" data-icon-class="w-7 h-7"></span></div>
+        <div class="text-slate-800 font-semibold text-sm">ยังไม่มีประวัติการแจ้งซ่อม</div>
+        <div class="text-slate-500 text-xs mt-1">เมื่อคุณส่งเรื่องแจ้งซ่อม รายการและสถานะจะปรากฏที่นี่</div>
       </div>
 
     </div>
   </div>
 
-  <!-- แจ้งซ่อมเรื่องใหม่ได้จากหน้านี้เลย (เดิมต้องออกไปหาที่ Rich Menu) -->
-  <div id="newBar" class="bg-white border-t border-slate-100 px-4 pt-3 shrink-0 shadow-[0_-4px_15px_rgba(0,0,0,0.05)] safe-b">
-    <div class="app-w pb-3">
-      <a id="newTicketLink" href="index.html" class="w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-bold text-base rounded-xl flex items-center justify-center gap-2 min-h-[52px]">
+  <!-- แจ้งซ่อมเรื่องใหม่ได้จากหน้านี้เลย (10% Primary Accent CTA) -->
+  <div id="newBar" class="bg-white/95 backdrop-blur border-t px-4 pt-3 shrink-0 shadow-[0_-4px_20px_rgba(15,23,42,0.06)] safe-b" style="border-color:var(--ft-line)">
+    <div class="app-w">
+      <a id="newTicketLink" href="index.html" class="w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-semibold text-base rounded-xl flex items-center justify-center gap-2 min-h-[52px] shadow-md shadow-brand-600/20 transition-colors">
         <span data-icon="plus" data-icon-class="w-5 h-5"></span>แจ้งซ่อมใหม่
       </a>
     </div>
   </div>
 
-  <div id="pdfModal" class="hidden fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-0 sm:p-4">
-    <div class="bg-white rounded-none sm:rounded-xl w-full max-w-3xl h-[100dvh] sm:h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
-      <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b border-slate-200">
-        <div class="font-bold flex items-center gap-2 min-w-0"><span data-icon="file-text" data-icon-class="w-5 h-5 text-slate-500"></span> <span id="pdfTitle" class="truncate">เอกสาร</span></div>
+  <div id="pdfModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-0 sm:p-4">
+    <div class="bg-white rounded-none sm:rounded-2xl w-full max-w-3xl h-[100dvh] sm:h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+      <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b" style="border-color:var(--ft-line)">
+        <div class="font-semibold text-slate-900 flex items-center gap-2 min-w-0"><span data-icon="file-text" data-icon-class="w-5 h-5 text-brand-600"></span> <span id="pdfTitle" class="truncate">เอกสาร</span></div>
         <div class="flex items-center gap-1 shrink-0">
-          <a id="pdfOpen" target="_blank" class="text-sm text-brand-600 hover:underline px-2 py-2 inline-flex items-center gap-1">เปิดแท็บใหม่<span data-icon="external-link" data-icon-class="w-3.5 h-3.5"></span></a>
-          <button id="pdfClose" class="text-slate-400 hover:text-slate-700 leading-none w-10 h-10 flex items-center justify-center" aria-label="ปิด"><span data-icon="x" data-icon-class="w-6 h-6"></span></button>
+          <a id="pdfOpen" target="_blank" class="text-sm font-medium text-brand-600 hover:underline px-2.5 py-2 inline-flex items-center gap-1">เปิดแท็บใหม่<span data-icon="external-link" data-icon-class="w-3.5 h-3.5"></span></a>
+          <button id="pdfClose" class="text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl leading-none w-10 h-10 flex items-center justify-center transition-colors" aria-label="ปิด"><span data-icon="x" data-icon-class="w-5 h-5"></span></button>
         </div>
       </div>
       <iframe id="pdfFrame" class="flex-1 w-full bg-slate-100" src=""></iframe>
@@ -140,12 +192,12 @@
   <script>
     const STATUS = { OPEN: 1, IN_PROGRESS: 2, CLOSED: 3 };
     const STATUS_LABEL = {
-      1: { text: 'รอรับเรื่อง', cls: 'status-open' },
-      2: { text: 'กำลังดำเนินการ', cls: 'status-prog' },
-      3: { text: 'เสร็จสิ้น', cls: 'status-done' }
+      1: { text: 'รอรับเรื่อง', cls: 'status-open', dot: 'bg-amber-500' },
+      2: { text: 'กำลังดำเนินการ', cls: 'status-prog', dot: 'bg-blue-600' },
+      3: { text: 'เสร็จสิ้น', cls: 'status-done', dot: 'bg-emerald-600' }
     };
     // Admin ยกเลิกงาน (soft delete) — แสดงไว้ ไม่ให้งานของผู้แจ้งหายเงียบๆ
-    const CANCELLED_LABEL = { text: 'ยกเลิกแล้ว', cls: 'status-cancel' };
+    const CANCELLED_LABEL = { text: 'ยกเลิกแล้ว', cls: 'status-cancel', dot: 'bg-slate-400' };
 
     const catColor = (c) => ({
       'ฮาร์ดแวร์':'bg-red-100 text-red-700',
@@ -161,20 +213,20 @@
     const rankOf = (t) => t.cancelled ? 3 : (t.status === STATUS.CLOSED ? 2 : 1);
     const byRelevance = (a, b) => rankOf(a) - rankOf(b) || (parseT(b.createdAt) || 0) - (parseT(a.createdAt) || 0) || b.id - a.id;
 
-    // แถบความคืบหน้า 3 ขั้น — สีตามสถานะปัจจุบัน
-    const STEP_COLOR = { 1: 'bg-amber-400', 2: 'bg-blue-500', 3: 'bg-emerald-500' };
+    // แถบความคืบหน้า 3 ขั้น — สีตามสถานะปัจจุบัน พร้อมปรับสีตัวอักษรให้ผ่านเกณฑ์อ่านชัด WCAG AA
+    const STEP_COLOR = { 1: 'bg-amber-500', 2: 'bg-blue-600', 3: 'bg-emerald-600' };
     function stepper(t) {
       if (t.cancelled) return '';
       const at = STATUS_LABEL[t.status] ? t.status : STATUS.OPEN;
-      return `<ol class="mt-2.5 flex gap-1.5" aria-label="ความคืบหน้า: ${STATUS_LABEL[at].text}">` +
+      return `<ol class="mt-3 flex gap-1.5" aria-label="ความคืบหน้า: ${STATUS_LABEL[at].text}">` +
         ['แจ้งแล้ว', 'รับเรื่อง', 'เสร็จสิ้น'].map((s, i) => `
           <li class="flex-1 min-w-0">
             <div class="h-1.5 rounded-full ${i < at ? STEP_COLOR[at] : 'bg-slate-200'}"></div>
-            <div class="mt-1 text-xs truncate ${i < at ? 'text-slate-600 font-medium' : 'text-slate-400'}">${s}</div>
+            <div class="mt-1 text-xs truncate ${i < at ? 'text-slate-700 font-medium' : 'text-slate-500'}">${s}</div>
           </li>`).join('') + '</ol>';
     }
     const detailRow = (label, value) => value
-      ? `<div class="flex gap-2 text-sm"><span class="text-slate-500 shrink-0 w-24">${label}</span><span class="text-slate-700 min-w-0 break-words">${value}</span></div>` : '';
+      ? `<div class="flex gap-2.5 text-sm py-1"><span class="text-slate-500 shrink-0 w-24 text-xs font-medium mt-0.5">${label}</span><span class="text-slate-800 min-w-0 break-words flex-1">${value}</span></div>` : '';
 
     const callBackend = (action, data) => ftCallBackend(action, data);
 
@@ -282,48 +334,52 @@
         const isExpanded = expandedId === t.id;
 
         const el = document.createElement('div');
-        el.className = 'bg-white rounded-xl border border-slate-100 overflow-hidden shadow-sm';
+        el.className = 'ft-card overflow-hidden transition-shadow hover:shadow-md';
 
         let detailHtml = '';
         if (isExpanded) {
           const thumb = ftDriveThumb(t.imageUrl, 600);
           detailHtml = `
-            <div id="tk-detail-${t.id}" class="px-4 pb-4 space-y-2 border-t border-slate-100 pt-3">
-              ${detailRow('แจ้งเมื่อ', escapeHtml(ftDate(t.createdAt)))}
-              ${detailRow('รับเรื่องเมื่อ', t.acceptedAt ? escapeHtml(ftDate(t.acceptedAt)) + (t.assignee ? ' · ' + escapeHtml(t.assignee) : '') : '')}
-              ${detailRow('เสร็จเมื่อ', t.closedAt ? escapeHtml(ftDate(t.closedAt)) : '')}
-              ${!t.acceptedAt ? detailRow('ผู้รับผิดชอบ', t.assignee ? escapeHtml(t.assignee) : '') : ''}
-              ${detailRow('สังกัด', escapeHtml(t.branch || t.office || ''))}
-              ${detailRow('ส่วน', escapeHtml(t.department || ''))}
+            <div id="tk-detail-${t.id}" class="px-4 pb-4 space-y-3 border-t border-slate-100 pt-3.5">
+              <div class="rounded-xl bg-slate-50/80 border border-slate-200/70 px-3.5 py-2 divide-y divide-slate-200/60">
+                ${detailRow('แจ้งเมื่อ', escapeHtml(ftDate(t.createdAt)))}
+                ${detailRow('รับเรื่องเมื่อ', t.acceptedAt ? escapeHtml(ftDate(t.acceptedAt)) + (t.assignee ? ' · ' + escapeHtml(t.assignee) : '') : '')}
+                ${detailRow('เสร็จเมื่อ', t.closedAt ? escapeHtml(ftDate(t.closedAt)) : '')}
+                ${!t.acceptedAt ? detailRow('ผู้รับผิดชอบ', t.assignee ? escapeHtml(t.assignee) : '') : ''}
+                ${detailRow('สังกัด', escapeHtml(t.branch || t.office || ''))}
+                ${detailRow('ส่วน', escapeHtml(t.department || ''))}
+              </div>
               ${t.resolution ? `
-                <div class="pt-1">
-                  <div class="text-sm text-slate-500 mb-1">วิธีแก้ไข</div>
-                  <div class="text-sm text-slate-700 bg-emerald-50 rounded-lg px-3 py-2 whitespace-pre-wrap">${escapeHtml(t.resolution)}</div>
+                <div class="rounded-xl bg-emerald-50/80 border border-emerald-200/70 px-3.5 py-2.5">
+                  <div class="text-xs font-semibold text-emerald-800 flex items-center gap-1.5 mb-1">${icon('circle-check', 'w-4 h-4 text-emerald-600')}วิธีแก้ไขโดยเจ้าหน้าที่ IT</div>
+                  <div class="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">${escapeHtml(t.resolution)}</div>
                 </div>` : ''}
               ${thumb ? `
-                <a href="${escapeHtml(t.imageUrl)}" target="_blank" rel="noopener" class="block pt-1 space-y-1.5">
-                  <img src="${escapeHtml(thumb)}" alt="รูปที่แนบตอนแจ้ง" loading="lazy" onerror="this.remove()" class="w-full max-h-56 object-cover rounded-lg border border-slate-200 bg-slate-100">
-                  <span class="inline-flex items-center gap-1.5 text-sm text-brand-700">${icon('camera', 'w-4 h-4')}รูปที่แนบตอนแจ้ง · เปิดดู${icon('external-link', 'w-3.5 h-3.5')}</span>
+                <a href="${escapeHtml(t.imageUrl)}" target="_blank" rel="noopener" class="block space-y-1.5">
+                  <img src="${escapeHtml(thumb)}" alt="รูปที่แนบตอนแจ้ง" loading="lazy" onerror="this.remove()" class="w-full max-h-56 object-cover rounded-xl border border-slate-200 bg-slate-100">
+                  <span class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700">${icon('camera', 'w-4 h-4')}รูปที่แนบตอนแจ้ง · เปิดดูขนาดเต็ม${icon('external-link', 'w-3.5 h-3.5')}</span>
                 </a>` : ''}
-              ${t.pdfUrl ? `<button type="button" data-pdf="${t.id}" class="mt-1 inline-flex items-center gap-1.5 text-sm font-medium text-brand-700 bg-brand-50 hover:bg-brand-100 rounded-lg px-3 min-h-[40px]">${icon('file-text', 'w-4 h-4')}ดูเอกสาร</button>` : ''}
+              ${t.pdfUrl ? `<button type="button" data-pdf="${t.id}" class="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 bg-brand-50 border border-brand-200 hover:bg-brand-100 rounded-xl px-3.5 min-h-[40px] transition-colors">${icon('file-text', 'w-4 h-4')}ดูบันทึกข้อความ (PDF)</button>` : ''}
             </div>`;
         }
 
         el.innerHTML = `
-          <button type="button" class="ticket-header w-full text-left px-4 py-3 active:bg-slate-50 transition-colors" aria-expanded="${isExpanded}" ${isExpanded ? `aria-controls="tk-detail-${t.id}"` : ''}>
+          <button type="button" class="ticket-header w-full text-left px-4 py-3.5 hover:bg-slate-50/60 active:bg-slate-50 transition-colors cursor-pointer" aria-expanded="${isExpanded}" ${isExpanded ? `aria-controls="tk-detail-${t.id}"` : ''}>
             <div class="flex items-start justify-between gap-2 mb-1.5">
               <div class="flex items-center gap-2 flex-wrap min-w-0">
-                <span class="font-bold text-sm text-slate-800">${escapeHtml(t.code)}</span>
-                ${t.category ? `<span class="text-xs px-2 py-0.5 rounded-full ${catColor(t.category)}">${escapeHtml(t.category)}</span>` : ''}
-                ${t.imageUrl ? `<span class="text-slate-400" title="มีรูปแนบ">${icon('camera', 'w-3.5 h-3.5')}</span>` : ''}
+                <span class="font-semibold text-sm text-slate-900 tabular-nums">${escapeHtml(t.code)}</span>
+                ${t.category ? `<span class="text-xs px-2 py-0.5 rounded-full font-medium ${catColor(t.category)}">${escapeHtml(t.category)}</span>` : ''}
+                ${t.imageUrl ? `<span class="text-slate-500" title="มีรูปแนบ">${icon('camera', 'w-3.5 h-3.5')}</span>` : ''}
               </div>
-              <span class="text-xs px-2 py-0.5 rounded-full shrink-0 font-medium ${st.cls}">${st.text}</span>
+              <span class="inline-flex items-center gap-1.5 text-xs px-2.5 py-0.5 rounded-full shrink-0 font-medium ${st.cls}">
+                <span class="w-1.5 h-1.5 rounded-full ${st.dot}" aria-hidden="true"></span>${st.text}
+              </span>
             </div>
-            <p class="text-sm text-slate-600 leading-snug ${isExpanded ? '' : 'line-clamp-2'}">${escapeHtml(t.detail)}</p>
+            <p class="text-sm text-slate-700 leading-relaxed ${isExpanded ? '' : 'line-clamp-2'}">${escapeHtml(t.detail)}</p>
             ${stepper(t)}
-            <div class="text-xs text-slate-500 mt-2 flex items-center gap-1">
+            <div class="text-xs text-slate-500 mt-2.5 flex items-center gap-1.5">
               ${icon('clock', 'w-3.5 h-3.5')} แจ้งเมื่อ ${escapeHtml(ftWhen(t.createdAt))}
-              <span class="ml-auto inline-flex items-center gap-0.5 text-slate-500">${isExpanded ? 'ย่อ' : 'รายละเอียด'}${icon('chevron-up', 'w-4 h-4 transition-transform ' + (isExpanded ? '' : 'rotate-180'))}</span>
+              <span class="ml-auto inline-flex items-center gap-0.5 font-medium text-slate-600">${isExpanded ? 'ซ่อน' : 'ดูรายละเอียด'}${icon('chevron-up', 'w-4 h-4 transition-transform ' + (isExpanded ? '' : 'rotate-180'))}</span>
             </div>
           </button>
           ${detailHtml}
@@ -353,13 +409,13 @@
 
     function openPdf(t) {
       if (!t.pdfUrl) return;
-      const preview = t.pdfUrl.replace('/view?usp=drivesdk', '/preview').replace('/view', '/preview');
       $('pdfTitle').innerText = t.code;
-      $('pdfFrame').src = preview;
+      ftShowPdf($('pdfFrame'), t.pdfUrl);
       $('pdfOpen').href = t.pdfUrl;
       $('pdfModal').classList.remove('hidden');
     }
-    function closePdf() { $('pdfModal').classList.add('hidden'); $('pdfFrame').src = ''; }
+    function closePdf() { $('pdfModal').classList.add('hidden'); ftClearPdf($('pdfFrame')); }
+    $('pdfOpen').addEventListener('click', (e) => ftOpenExternalLink(e, $('pdfOpen').getAttribute('href')));
     $('pdfClose').addEventListener('click', closePdf);
     $('pdfModal').addEventListener('click', (e) => { if (e.target === $('pdfModal')) closePdf(); });
     $('refreshBtn').addEventListener('click', loadTickets);
@@ -367,8 +423,8 @@
     // เน็ตกลับมาระหว่างค้างอยู่ที่หน้าสถานะ -> ลองใหม่เอง (ตามที่หน้าสถานะบอกผู้ใช้ไว้)
     window.addEventListener('online', () => { if (!$('errorBox').classList.contains('hidden')) loadTickets(); });
 
-    // LIFF -> LIFF ต้องผ่าน liff.line.me ไม่งั้นหน้าฟอร์มได้ token ของ LIFF app ตัวนี้แทน
-    $('newTicketLink').href = MY_LIFF_ID ? 'https://liff.line.me/' + MY_LIFF_ID : 'index.html';
+    // ใช้ LIFF App ตัวเดียวทั้งระบบ จึงลิงก์ตรงกลับหน้าแจ้งซ่อมได้เลย (ไม่ต้องวิ่งอ้อม liff.line.me)
+    $('newTicketLink').href = 'index.html';
 
     function showLogin() {
       $('newBar').classList.add('hidden');
@@ -378,16 +434,17 @@
       $('loginScreen').classList.remove('hidden');
     }
 
-    $('loginBtn').addEventListener('click', () => { liff.login(); });
+    // ส่ง redirectUri = location.href เพื่อให้หลังล็อกอินบนเบราว์เซอร์กลับมาหน้า history.html (ไม่เด้งไป index.html)
+    $('loginBtn').addEventListener('click', () => { liff.login({ redirectUri: location.href }); });
 
     async function init() {
       try {
-        await liff.init({ liffId: HISTORY_LIFF_ID || MY_LIFF_ID });
+        await liff.init({ liffId: MY_LIFF_ID });
 
         if (!liff.isLoggedIn()) {
           // ในแอป LINE login อัตโนมัติตอน init เสมอ — ถ้าไม่ แปลว่าเปิดผ่าน LIFF app ตัวอื่น
           // และ liff.login() ใช้ในแอป LINE ไม่ได้ (ค้างหน้าโหลดตลอด) จึงบอกสาเหตุแทน
-          if (liff.isInClient()) showError(ftErr('LIFF ID ไม่ตรงกับ LIFF app ที่เปิดหน้านี้ — ตรวจ HISTORY_LIFF_ID ใน config.js', 'liff'));
+          if (liff.isInClient()) showError(ftErr('LIFF ID ไม่ตรงกับ LIFF app ที่เปิดหน้านี้ — ตรวจ MY_LIFF_ID ใน config.js', 'liff'));
           else showLogin();
           return;
         }
