@@ -130,48 +130,48 @@ export async function updateUserRole(data, auth, db) {
 }
 
 /* ---------------------------------------------------------------------------
-   KNOWLEDGE_BASE (ประวัติการแจ้งซ่อม / วิธีแก้ไขปัญหา)
+   REPAIR_HISTORY (ประวัติการแจ้งซ่อม / วิธีแก้ไขปัญหา)
    --------------------------------------------------------------------------- */
 
-export async function getKnowledgeBase(data, auth, db) {
+export async function getRepairHistory(data, auth, db) {
   data = data || {};
   const f = { q: likePattern(data.q), categoryId: data.categoryId === 'none' ? 'none' : toId(data.categoryId) };
   const pg = pageArgs(data);
-  const total = await R.countArticles(db, f);
+  const total = await R.countRepairHistory(db, f);
   const page = clampPage(pg.page, pg.size, total);
   const res = {
-    articles: await R.findArticlesPage(db, f, pg.size, (page - 1) * pg.size),
+    records: await R.findRepairHistoryPage(db, f, pg.size, (page - 1) * pg.size),
     total, page, pageSize: pg.size,
   };
-  if (data.facets) res.categories = await R.countArticlesByCategory(db);
+  if (data.facets) res.categories = await R.countRepairHistoryByCategory(db);
   return ok(res);
 }
 
-export async function addKnowledgeArticle(data, auth, db) {
+export async function addRepairHistory(data, auth, db) {
   const ticketId = toId(data && data.ticketId);
   const resolutionText = cleanText(data && data.resolutionText);
   if (!ticketId) return fail('ไม่ได้ระบุ ticketId');
   if (!resolutionText) return fail('ไม่ได้ระบุวิธีแก้ไขปัญหา');
-  if (await R.insertArticleFromTicket(db, ticketId, resolutionText, auth.userId) === 0) {
+  if (await R.insertRepairHistoryFromTicket(db, ticketId, resolutionText, auth.userId) === 0) {
     return fail('ไม่พบตั๋ว ' + ticketCode(ticketId));
   }
   return ok();
 }
 
-export async function updateKnowledgeArticle(data, auth, db) {
-  const kbId = toId(data && data.kbId);
+export async function updateRepairHistory(data, auth, db) {
+  const historyId = toId(data && data.historyId);
   const resolutionText = cleanText(data && data.resolutionText);
-  if (!kbId) return fail('ไม่ได้ระบุ kbId');
+  if (!historyId) return fail('ไม่ได้ระบุ historyId');
   if (!resolutionText) return fail('วิธีแก้ไขปัญหาห้ามว่าง');
-  if (await R.updateArticleText(db, kbId, resolutionText) === 0) return fail('ไม่พบบทความ KB-' + kbId);
-  return ok({ message: 'แก้ไขบทความ KB-' + kbId + ' สำเร็จ' });
+  if (await R.updateRepairHistoryText(db, historyId, resolutionText) === 0) return fail('ไม่พบประวัติการซ่อม RH-' + historyId);
+  return ok({ message: 'แก้ไขประวัติการซ่อม RH-' + historyId + ' สำเร็จ' });
 }
 
-export async function deleteKnowledgeArticle(data, auth, db) {
-  const kbId = toId(data && data.kbId);
-  if (!kbId) return fail('ไม่ได้ระบุ kbId');
-  if (await R.deleteArticle(db, kbId) === 0) return fail('ไม่พบบทความ KB-' + kbId);
-  return ok({ message: 'ลบบทความ KB-' + kbId + ' สำเร็จ' });
+export async function deleteRepairHistory(data, auth, db) {
+  const historyId = toId(data && data.historyId);
+  if (!historyId) return fail('ไม่ได้ระบุ historyId');
+  if (await R.deleteRepairHistory(db, historyId) === 0) return fail('ไม่พบประวัติการซ่อม RH-' + historyId);
+  return ok({ message: 'ลบประวัติการซ่อม RH-' + historyId + ' สำเร็จ' });
 }
 
 /* ---------------------------------------------------------------------------

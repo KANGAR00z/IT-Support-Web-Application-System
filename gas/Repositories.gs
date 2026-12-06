@@ -34,9 +34,9 @@ function ticketSelectSql_(withResolution, extraCol) {
       u."Full_Name"  AS "Reporter_Name",
       it."Full_Name" AS "Assignee_Name"` +
       (withResolution ? `,
-      (SELECT kb."Resolution_Text" FROM "KNOWLEDGE_BASE" kb
-        WHERE kb."Ticket_ID" = t."Ticket_ID"
-        ORDER BY kb."Created_Date" DESC LIMIT 1) AS "Resolution_Text"` : '') +
+      (SELECT rh."Resolution_Text" FROM "REPAIR_HISTORY" rh
+        WHERE rh."Ticket_ID" = t."Ticket_ID"
+        ORDER BY rh."Created_Date" DESC LIMIT 1) AS "Resolution_Text"` : '') +
       (extraCol ? `,
       ` + extraCol : '') + TICKET_FROM_SQL_;
 }
@@ -162,6 +162,12 @@ function readDashboard_(conn, agingDays) {
           SELECT o."Province" AS province, o."Office_Name" AS office, COUNT(*) AS n FROM a
           LEFT JOIN "EXCISE_OFFICE" o ON o."Office_ID" = a."Office_ID"
           GROUP BY 1, 2) x),
+      'branches', (SELECT COALESCE(json_agg(json_build_object(
+            'province', x.province, 'office', x.office, 'branch', x.branch, 'n', x.n)), '[]'::json) FROM (
+          SELECT o."Province" AS province, o."Office_Name" AS office, b."Branch_Name" AS branch, COUNT(*) AS n FROM a
+          LEFT JOIN "EXCISE_OFFICE" o ON o."Office_ID" = a."Office_ID"
+          LEFT JOIN "BRANCH" b ON b."Branch_ID" = a."Branch_ID"
+          GROUP BY 1, 2, 3) x),
       'staff', (SELECT COALESCE(json_agg(json_build_object('name', x.name, 'n', x.n)), '[]'::json) FROM (
           SELECT COALESCE(it."Full_Name", a."IT_In_Charge") AS name, COUNT(*) AS n FROM a
           LEFT JOIN "USER" it ON it."LINE_User_ID" = a."IT_In_Charge"
@@ -458,41 +464,41 @@ function findProfile_(conn, userId) {
 }
 
 /* ---------------------------------------------------------------------------
-   KNOWLEDGE_BASE
+   REPAIR_HISTORY (ประวัติการแจ้งซ่อมและวิธีแก้ไขปัญหา)
    --------------------------------------------------------------------------- */
 
-const KB_FROM_SQL_ = `
-    FROM "KNOWLEDGE_BASE" kb
-    LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID"  = kb."Category_ID"
-    LEFT JOIN "TICKET"         t ON t."Ticket_ID"    = kb."Ticket_ID"
-    LEFT JOIN "USER"           u ON u."LINE_User_ID" = kb."Created_By"`;
+const HISTORY_FROM_SQL_ = `
+    FROM "REPAIR_HISTORY" rh
+    LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID"  = rh."Category_ID"
+    LEFT JOIN "TICKET"         t ON t."Ticket_ID"    = rh."Ticket_ID"
+    LEFT JOIN "USER"           u ON u."LINE_User_ID" = rh."Created_By"`;
 
 // f = { q, categoryId } · categoryId: 0 = ทุกหมวด · 'none' = ไม่มีหมวด (NULL) · ตัวเลข = หมวดนั้น
-function articleWhere_(f) {
+function historyWhere_(f) {
   const w = [];
   const p = [];
-  if (f.categoryId === 'none') w.push('kb."Category_ID" IS NULL');
-  else if (f.categoryId) { w.push('kb."Category_ID" = ?'); p.push(['i', f.categoryId]); }
+  if (f.categoryId === 'none') w.push('rh."Category_ID" IS NULL');
+  else if (f.categoryId) { w.push('rh."Category_ID" = ?'); p.push(['i', f.categoryId]); }
   if (f.q) {
-    w.push(`concat_ws(' ', 'TK-' || kb."Ticket_ID", t."Issue_Detail", kb."Resolution_Text") ILIKE ?`);
+    w.push(`concat_ws(' ', 'TK-' || rh."Ticket_ID", t."Issue_Detail", rh."Resolution_Text") ILIKE ?`);
     p.push(['s', f.q]);
   }
   return { sql: w.length ? w.join(' AND ') : 'TRUE', params: p };
 }
 
-function countArticles_(conn, f) {
-  const w = articleWhere_(f);
-  const stmt = conn.prepareStatement('SELECT COUNT(*) AS n' + KB_FROM_SQL_ + ' WHERE ' + w.sql);
+function countRepairHistory_(conn, f) {
+  const w = historyWhere_(f);
+  const stmt = conn.prepareStatement('SELECT COUNT(*) AS n' + HISTORY_FROM_SQL_ + ' WHERE ' + w.sql);
   bindParams_(stmt, w.params);
   const rs = stmt.executeQuery();
   return rs.next() ? rs.getInt('n') : 0;
 }
 
 // ชิพหมวดหมู่: ยอดต่อหมวดของประวัติทั้งหมด (ไม่สนคำค้น) · id = null คือไม่มีหมวด
-function countArticlesByCategory_(conn) {
+function countRepairHistoryByCategory_(conn) {
   const rs = conn.prepareStatement(
-    'SELECT kb."Category_ID" AS id, c."Category_Name" AS name, COUNT(*) AS n' +
-    ' FROM "KNOWLEDGE_BASE" kb LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID" = kb."Category_ID"' +
+    'SELECT rh."Category_ID" AS id, c."Category_Name" AS name, COUNT(*) AS n' +
+    ' FROM "REPAIR_HISTORY" rh LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID" = rh."Category_ID"' +
     ' GROUP BY 1, 2 ORDER BY n DESC, 1').executeQuery();
   const list = [];
   while (rs.next()) {
@@ -501,16 +507,16 @@ function countArticlesByCategory_(conn) {
   return list;
 }
 
-function findArticlesPage_(conn, f, size, offset) {
-  const w = articleWhere_(f);
+function findRepairHistoryPage_(conn, f, size, offset) {
+  const w = historyWhere_(f);
   const stmt = conn.prepareStatement(`
     SELECT
-      kb."KB_ID", kb."Ticket_ID", kb."Resolution_Text", kb."Created_Date", kb."Created_By",
+      rh."History_ID", rh."Ticket_ID", rh."Resolution_Text", rh."Created_Date", rh."Created_By",
       c."Category_Name", t."Issue_Detail", t."Doc_PDF_URL",
       u."Full_Name" AS "Author_Name"` +
-    KB_FROM_SQL_ + `
+    HISTORY_FROM_SQL_ + `
     WHERE ` + w.sql + `
-    ORDER BY kb."Created_Date" DESC, kb."KB_ID" DESC
+    ORDER BY rh."Created_Date" DESC, rh."History_ID" DESC
     LIMIT ? OFFSET ?`);
   const i = bindParams_(stmt, w.params);
   stmt.setInt(i, size);
@@ -520,7 +526,7 @@ function findArticlesPage_(conn, f, size, offset) {
   while (rs.next()) {
     const ticketId = rs.getInt('Ticket_ID');
     list.push({
-      id: rs.getInt('KB_ID'),
+      id: rs.getInt('History_ID'),
       ticketId: ticketId,
       ticketCode: ticketCode_(ticketId),
       category: strOrNull_(rs, 'Category_Name') || '',
@@ -534,10 +540,10 @@ function findArticlesPage_(conn, f, size, offset) {
   return list;
 }
 
-// หมวดหมู่คัดลอกจากตัวตั๋ว · Created_By เป็น FK -> USER (fk_kb_creator) — คืนจำนวนแถวที่เพิ่ม
-function insertArticleFromTicket_(conn, ticketId, resolutionText, createdBy) {
+// หมวดหมู่คัดลอกจากตัวตั๋ว · Created_By เป็น FK -> USER — คืนจำนวนแถวที่เพิ่ม
+function insertRepairHistoryFromTicket_(conn, ticketId, resolutionText, createdBy) {
   const stmt = conn.prepareStatement(`
-    INSERT INTO "KNOWLEDGE_BASE" ("Ticket_ID", "Category_ID", "Resolution_Text", "Created_Date", "Created_By")
+    INSERT INTO "REPAIR_HISTORY" ("Ticket_ID", "Category_ID", "Resolution_Text", "Created_Date", "Created_By")
     SELECT ?, "Category_ID", ?, NOW(), ?
     FROM "TICKET" WHERE "Ticket_ID" = ? AND "Deleted_At" IS NULL
   `);
@@ -548,16 +554,16 @@ function insertArticleFromTicket_(conn, ticketId, resolutionText, createdBy) {
   return stmt.executeUpdate();
 }
 
-function updateArticleText_(conn, kbId, resolutionText) {
-  const stmt = conn.prepareStatement('UPDATE "KNOWLEDGE_BASE" SET "Resolution_Text" = ? WHERE "KB_ID" = ?');
+function updateRepairHistoryText_(conn, historyId, resolutionText) {
+  const stmt = conn.prepareStatement('UPDATE "REPAIR_HISTORY" SET "Resolution_Text" = ? WHERE "History_ID" = ?');
   stmt.setString(1, resolutionText);
-  stmt.setInt(2, kbId);
+  stmt.setInt(2, historyId);
   return stmt.executeUpdate();
 }
 
-function deleteArticle_(conn, kbId) {
-  const stmt = conn.prepareStatement('DELETE FROM "KNOWLEDGE_BASE" WHERE "KB_ID" = ?');
-  stmt.setInt(1, kbId);
+function deleteRepairHistory_(conn, historyId) {
+  const stmt = conn.prepareStatement('DELETE FROM "REPAIR_HISTORY" WHERE "History_ID" = ?');
+  stmt.setInt(1, historyId);
   return stmt.executeUpdate();
 }
 
@@ -587,7 +593,7 @@ const MASTER_TABLES = {
   category: {
     table: 'ISSUE_CATEGORY', id: 'Category_ID', label: 'หมวดหมู่',
     cols: { name: 'Category_Name' }, ints: [], required: ['name'],
-    refs: [['TICKET', 'Category_ID', 'ตั๋วแจ้งซ่อม'], ['KNOWLEDGE_BASE', 'Category_ID', 'ประวัติการแจ้งซ่อม']]
+    refs: [['TICKET', 'Category_ID', 'ตั๋วแจ้งซ่อม'], ['REPAIR_HISTORY', 'Category_ID', 'ประวัติการแจ้งซ่อม']]
   }
 };
 
@@ -739,4 +745,35 @@ function deleteMasterRow_(conn, m, id) {
   const stmt = conn.prepareStatement('DELETE FROM "' + m.table + '" WHERE "' + m.id + '" = ?');
   stmt.setInt(1, id);
   return stmt.executeUpdate();
+}
+
+/* ---------------------------------------------------------------------------
+   PURGE (ล้างข้อมูลตั๋วทั้งหมด — Admin เท่านั้น)
+   --------------------------------------------------------------------------- */
+
+// ดึงลิงก์ไฟล์ทั้งหมด (ทั้ง PDF และรูปแนบ รวมตั๋วที่ถูก soft delete) เพื่อนำไปตามลบใน Storage และ Drive
+function findAllTicketFileUrls_(conn) {
+  const rs = conn.prepareStatement(
+    'SELECT "Doc_PDF_URL", "Image_URL" FROM "TICKET" WHERE "Doc_PDF_URL" IS NOT NULL OR "Image_URL" IS NOT NULL'
+  ).executeQuery();
+  const urls = [];
+  while (rs.next()) {
+    const pdf = strOrNull_(rs, 'Doc_PDF_URL');
+    const img = strOrNull_(rs, 'Image_URL');
+    if (pdf) urls.push(pdf);
+    if (img) urls.push(img);
+  }
+  return urls;
+}
+
+// ลบข้อมูลประวัติการซ่อม (REPAIR_HISTORY) และตั๋วทั้งหมด (TICKET) พร้อมรีเซ็ตเลขรันให้เริ่มที่ 1 ใหม่
+// คงตาราง USER และข้อมูลหลัก (EXCISE_OFFICE / BRANCH / DEPARTMENT / ISSUE_CATEGORY) ไว้ทั้งหมด
+function purgeAllTicketsAndHistory_(conn) {
+  // ต้องลบ REPAIR_HISTORY ก่อนเสมอ เพราะมี Foreign Key อ้างถึง TICKET.Ticket_ID
+  const historyDeleted = conn.prepareStatement('DELETE FROM "REPAIR_HISTORY"').executeUpdate();
+  const ticketsDeleted = conn.prepareStatement('DELETE FROM "TICKET"').executeUpdate();
+  // setval(..., 1, false) ทำให้ nextval() ครั้งถัดไปได้เลข 1 ทันที (เริ่ม TK-1 ใหม่)
+  conn.prepareStatement(`SELECT setval(pg_get_serial_sequence('"TICKET"', 'Ticket_ID'), 1, false)`).executeQuery();
+  conn.prepareStatement(`SELECT setval(pg_get_serial_sequence('"REPAIR_HISTORY"', 'History_ID'), 1, false)`).executeQuery();
+  return { ticketsDeleted: ticketsDeleted, historyDeleted: historyDeleted };
 }

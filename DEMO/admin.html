@@ -122,9 +122,38 @@
                           transition: box-shadow .15s, transform .15s; }
     .board-col .tk-card:hover { box-shadow: var(--shadow-hover); }
     @media (hover: hover) { .board-col .tk-card:hover { transform: translateY(-1px); } }
-    /* viewBox ของแผนที่กว้างแค่ ~186 หน่วย -> stroke ต้องคิดเป็นหน่วยเดียวกัน ไม่ใช่พิกเซล */
-    .map-region { stroke: var(--surface); stroke-width: .5; stroke-linejoin: round; cursor: default; transition: opacity .15s; }
-    .map-region:hover { opacity: .82; }
+    /* แผนที่ 2 ชั้น: แยกความหนาเส้นขอบจังหวัดกับเส้นแบ่งอำเภอให้คมชัดทุกระดับการซูม
+       ใช้ vector-effect: non-scaling-stroke เพื่อให้เส้นหนาเท่าเดิมแม้ซูมเข้าดูรายจังหวัด */
+    .map-stage { background: #f8fafc; border: 1px solid var(--line); border-radius: .75rem; }
+    .map-region { cursor: pointer; transition: opacity .15s, filter .15s; outline: none; }
+    .map-region:hover, .map-region.is-hl { opacity: .86; }
+    .map-region:focus-visible { filter: drop-shadow(0 0 2px #2563eb); }
+    .map-region.is-dimmed { opacity: .26; }
+    .map-district { fill: transparent; stroke: rgba(15, 23, 42, .26); stroke-width: .75px;
+                    vector-effect: non-scaling-stroke; stroke-linejoin: round;
+                    pointer-events: none; transition: fill .15s, opacity .15s; }
+    .map-district.is-dark { stroke: rgba(255, 255, 255, .42); }
+    .map-district.is-dimmed { opacity: .25; }
+    .map-district.is-zoom-hit { pointer-events: auto; cursor: pointer; outline: none; }
+    .map-district.is-zoom-hit:hover,
+    .map-district.is-zoom-hit:focus-visible { fill: rgba(255, 255, 255, .24); stroke: rgba(15, 23, 42, .55); stroke-width: 1.1px; }
+    .map-district.is-dark.is-zoom-hit:hover,
+    .map-district.is-dark.is-zoom-hit:focus-visible { stroke: rgba(255, 255, 255, .85); }
+    .map-hide-districts .map-district { opacity: 0; }
+    .map-prov-casing { fill: none; stroke: rgba(15, 23, 42, .26); stroke-width: 2.8px;
+                       vector-effect: non-scaling-stroke; stroke-linejoin: round; pointer-events: none; transition: opacity .15s; }
+    .map-prov-border { fill: none; stroke: #ffffff; stroke-width: 1.8px;
+                       vector-effect: non-scaling-stroke; stroke-linejoin: round; pointer-events: none;
+                       transition: stroke .15s, stroke-width .15s, opacity .15s; }
+    .map-prov-casing.is-dimmed, .map-prov-border.is-dimmed { opacity: .35; }
+    .map-prov-border.is-hl { stroke: #2563eb; stroke-width: 2.2px; }
+    .map-prov-border.is-active { stroke: #1d4ed8; stroke-width: 2.6px; }
+    .map-label-halo { paint-order: stroke; stroke-linejoin: round; }
+    /* แถวอันดับพื้นที่ด้านขวา กดเลือกจังหวัดให้ซูมบนแผนที่ได้ทันที */
+    .prov-bar-row { cursor: pointer; border-radius: .625rem; padding: .375rem .5rem; margin: 0 -.5rem;
+                    transition: background-color .15s; }
+    .prov-bar-row:hover, .prov-bar-row.is-hl { background: #f8fafc; }
+    .prov-bar-row:focus-visible { outline: 2px solid var(--brand-500); outline-offset: 1px; }
     /* แถบเลื่อนบางๆ ในคอลัมน์ */
     .col-scroll::-webkit-scrollbar { width: 6px; }
     .col-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
@@ -168,7 +197,7 @@
     .board-col .tk-card { cursor: pointer; }
     .board-col .tk-card:focus-visible { outline: 2px solid var(--brand-500); outline-offset: 2px; }
     /* แผนที่: สูงตามความกว้างจอ ไม่ fix 400px (บนมือถือจะเหลือที่ว่างบน-ล่างเยอะ) */
-    .map-svg { width: 100%; height: clamp(260px, 52vw, 400px); }
+    .map-svg { width: 100%; height: clamp(270px, 52vw, 420px); display: block; user-select: none; }
 
     /* ===== บอร์ดตอนคิวงานยาว ====================================================
        โหมดกะทัดรัด: ตัดสิ่งที่ไม่จำเป็นต่อการ "กวาดสายตาหางาน" ออก แล้วบีบระยะห่าง
@@ -267,7 +296,7 @@
           <span data-icon="layout-dashboard" data-icon-class="w-[18px] h-[18px]"></span> แดชบอร์ด</a>
         <a data-view="board" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer text-sm">
           <span data-icon="square-kanban" data-icon-class="w-[18px] h-[18px]"></span> ตารางงาน</a>
-        <a data-view="kb" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer text-sm">
+        <a data-view="history" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer text-sm">
           <span data-icon="clipboard-list" data-icon-class="w-[18px] h-[18px]"></span> ประวัติการแจ้งซ่อม</a>
         <a data-view="users" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer text-sm">
           <span data-icon="users" data-icon-class="w-[18px] h-[18px]"></span> ผู้ใช้งาน</a>
@@ -455,24 +484,43 @@
           </div>
         </div>
 
-        <!-- Map + Province ranking -->
+        <!-- Map + Province / Branch ranking -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-3 md:gap-5">
           <div class="viz-card lg:col-span-2">
-            <div class="viz-title">แผนที่พื้นที่ 7 จังหวัดภาคใต้ตอนล่าง</div>
-            <div class="viz-sub">สีเข้ม = ตั๋วเยอะ · แตะ/วางเมาส์บนจังหวัดเพื่อดูรายละเอียด</div>
-            <div class="relative mt-2">
-              <svg id="provMap" class="map-svg" role="img" aria-label="แผนที่แสดงจำนวนตั๋วแยกตามจังหวัด 7 จังหวัดภาคใต้ตอนล่าง"></svg>
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <div class="viz-title">แผนที่พื้นที่ 7 จังหวัดภาคใต้ตอนล่าง</div>
+                <div id="mapSub" class="viz-sub">สีเข้ม = ตั๋วเยอะ · คลิกจังหวัดเพื่อซูมดูอำเภอและรายสาขา</div>
+              </div>
+              <!-- แถบปุ่มควบคุมชั้นข้อมูลเส้นอำเภอ และปุ่มรีเซ็ตกลับภาพรวม -->
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button id="mapDistrictToggle" type="button" aria-pressed="true"
+                        class="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 min-h-[36px] text-xs font-medium transition-colors bg-brand-50 border-brand-200 text-brand-700">
+                  <span data-icon="layers" data-icon-class="w-3.5 h-3.5"></span>เส้นอำเภอ
+                </button>
+                <button id="mapZoomReset" type="button"
+                        class="hidden inline-flex items-center gap-1.5 rounded-xl border bg-white hover:bg-slate-50 text-slate-700 px-3 py-1.5 min-h-[36px] text-xs font-medium transition-colors"
+                        style="border-color:var(--line-strong)">
+                  <span data-icon="arrow-left" data-icon-class="w-3.5 h-3.5"></span>กลับ 7 จังหวัด
+                </button>
+              </div>
+            </div>
+            <!-- แถบนำทางตอนซูมเข้าดูรายจังหวัด (สร้างเนื้อหาโดย JS) -->
+            <div id="mapBreadcrumb" class="hidden mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 border px-3 py-2 text-xs" style="border-color:var(--line)"></div>
+            <div class="map-stage relative mt-2.5">
+              <svg id="provMap" class="map-svg" role="group" aria-label="แผนที่แสดงจำนวนตั๋วแยกตามจังหวัดและอำเภอ 7 จังหวัดภาคใต้ตอนล่าง"></svg>
               <div id="mapTip" class="viz-tip hidden"></div>
             </div>
-            <div class="flex items-center justify-between gap-2 mt-1">
-              <div id="mapLegend" class="flex items-center gap-1.5 text-xs" style="color:var(--ink-muted)"></div>
-              <a href="https://simplemaps.com" target="_blank" rel="noopener" class="text-[11px] hover:underline" style="color:var(--ink-muted)">แผนที่โดย simplemaps.com</a>
+            <div class="flex flex-wrap items-center justify-between gap-2 mt-2.5">
+              <div id="mapLegend" class="flex flex-wrap items-center gap-1.5 text-xs" style="color:var(--ink-muted)"></div>
+              <a id="mapAttribution" href="https://github.com/chingchai/OpenGISData-Thailand" target="_blank" rel="noopener" class="text-[11px] hover:underline" style="color:var(--ink-muted)">ขอบเขตพื้นที่: OpenGISData-Thailand</a>
             </div>
           </div>
-          <div class="viz-card">
-            <div class="viz-title">จัดอันดับพื้นที่</div>
-            <div class="viz-sub">ตามจำนวนตั๋วสะสม</div>
-            <div id="provBars" class="mt-4 space-y-3.5"></div>
+          <div class="viz-card flex flex-col">
+            <div id="provCardTitle" class="viz-title">จัดอันดับพื้นที่</div>
+            <div id="provCardSub" class="viz-sub">ตามจำนวนตั๋วสะสม · คลิกจังหวัดเพื่อซูม</div>
+            <div id="provBars" class="mt-4 space-y-2"></div>
+            <div id="provCardFoot" class="hidden mt-auto pt-3 border-t" style="border-color:var(--line)"></div>
           </div>
         </div>
 
@@ -592,10 +640,10 @@
 
       </div>
 
-      <!-- ================= View: Knowledge Base ================= -->
-      <div id="viewKB" class="hidden flex-1 overflow-y-auto p-3 md:p-6 flex flex-col gap-3 md:gap-5 [&>*]:shrink-0">
+      <!-- ================= View: Repair History (ประวัติการแจ้งซ่อมและวิธีแก้ไขปัญหา) ================= -->
+      <div id="viewHistory" class="hidden flex-1 overflow-y-auto p-3 md:p-6 flex flex-col gap-3 md:gap-5 [&>*]:shrink-0">
 
-        <div id="kbError" class="view-error viz-card" aria-live="polite"></div>
+        <div id="historyError" class="view-error viz-card" aria-live="polite"></div>
 
         <div class="viz-card">
           <div class="flex flex-wrap items-center justify-between gap-3">
@@ -606,19 +654,19 @@
             <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
               <div class="relative w-full sm:w-60">
                 <span class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" data-icon="search" data-icon-class="w-4 h-4"></span>
-                <input id="kbSearchInput" type="text" placeholder="ค้นหาอาการ / วิธีแก้ไข..."
+                <input id="historySearchInput" type="text" placeholder="ค้นหาอาการ / วิธีแก้ไข..."
                        class="w-full border border-slate-300 rounded-lg pl-9 pr-3 py-2 sm:py-1.5 text-sm min-h-[40px] focus:ring-2 focus:ring-brand-500 outline-none">
               </div>
-              <div id="kbCatChips" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
+              <div id="historyCatChips" class="flex flex-wrap items-center gap-1.5 text-xs"></div>
             </div>
           </div>
-          <div id="kbList" class="mt-4 space-y-3"></div>
-          <div id="kbEmpty" class="hidden py-8 text-center text-xs" style="color:var(--ink-muted)">
+          <div id="historyList" class="mt-4 space-y-3"></div>
+          <div id="historyEmpty" class="hidden py-8 text-center text-xs" style="color:var(--ink-muted)">
             ยังไม่มีประวัติการแจ้งซ่อม<br>จะถูกสร้างอัตโนมัติเมื่อปิดงานบนตารางงาน IT พร้อมบันทึกวิธีแก้ไข
           </div>
-          <div id="kbNoMatch" class="hidden py-8 text-center text-xs" style="color:var(--ink-muted)">ไม่พบประวัติที่ตรงกับเงื่อนไข</div>
+          <div id="historyNoMatch" class="hidden py-8 text-center text-xs" style="color:var(--ink-muted)">ไม่พบประวัติที่ตรงกับเงื่อนไข</div>
           <!-- แบ่งหน้า: ดึงจาก DB ทีละ 20 รายการ (วาดโดย renderPager) -->
-          <div id="kbPager" class="hidden mt-4 flex items-center justify-between gap-2"></div>
+          <div id="historyPager" class="hidden mt-4 flex items-center justify-between gap-2"></div>
         </div>
 
       </div>
@@ -670,6 +718,29 @@
           <div class="text-xs mt-2" style="color:var(--ink-muted)">ตั้งค่านี้เก็บไว้ในเบราว์เซอร์นี้เท่านั้น (ไม่ใช่ค่าส่วนกลาง)</div>
         </div>
 
+        <!-- การ์ดพื้นที่อันตราย: แสดงเฉพาะบัญชีแอดมิน (Admin) สำหรับล้างข้อมูลตั๋วทั้งหมด -->
+        <div id="settingsDangerCard" class="viz-card hidden border-red-200/80">
+          <div class="flex items-start gap-3">
+            <span class="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+              <span data-icon="triangle-alert" data-icon-class="w-5 h-5"></span>
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="viz-title text-red-700">พื้นที่อันตราย · ล้างข้อมูลตั๋วทั้งหมด</div>
+              <div class="viz-sub mt-0.5">ใช้สำหรับรีเซ็ตระบบก่อนส่งมอบ หรือเริ่มรอบงานใหม่ (เฉพาะแอดมินเท่านั้น)</div>
+              <ul class="mt-3 space-y-1 text-xs leading-relaxed list-disc pl-4" style="color:var(--ink-2)">
+                <li>ลบรายการตั๋ว (TICKET) และประวัติการซ่อม (REPAIR_HISTORY) ทั้งหมด พร้อมรีเซ็ตเลขตั๋วเริ่มที่ <b>TK-1</b> ใหม่</li>
+                <li>ลบไฟล์ PDF และรูปแนบทั้งหมดใน Supabase Storage (<code>pdfs/</code> และ <code>images/</code>)</li>
+                <li>ย้ายไฟล์ทั้งหมดในโฟลเดอร์ Google Drive เดิมลงถังขยะ</li>
+                <li><b>ไม่กระทบ</b> ข้อมูลผู้ใช้งาน (USER) และข้อมูลหลัก (พื้นที่ / สาขา / ส่วน / หมวดหมู่)</li>
+              </ul>
+              <button id="purgeTicketsBtn" type="button"
+                      class="mt-4 inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold text-white bg-red-600 hover:bg-red-700 active:bg-red-800 transition-colors">
+                <span data-icon="trash-2" data-icon-class="w-4 h-4"></span>ล้างข้อมูลตั๋วทั้งหมด
+              </button>
+            </div>
+          </div>
+        </div>
+
       </div>
 
     </main>
@@ -685,7 +756,7 @@
     <a data-view="board" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
       <span class="tab-ico text-base leading-none px-2.5 py-1 rounded-full" data-icon="square-kanban" data-icon-class="w-5 h-5"></span>
       <span class="text-[10.5px] leading-tight font-medium truncate max-w-full">ตารางงาน</span></a>
-    <a data-view="kb" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
+    <a data-view="history" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
       <span class="tab-ico text-base leading-none px-2.5 py-1 rounded-full" data-icon="clipboard-list" data-icon-class="w-5 h-5"></span>
       <span class="text-[10.5px] leading-tight font-medium truncate max-w-full">ประวัติ</span></a>
     <a data-view="users" class="nav-item tab-item flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 py-1.5 min-h-[54px] px-0.5 cursor-pointer select-none">
@@ -700,7 +771,7 @@
   </nav>
   </div> <!-- จบ #adminShell -->
 
-  <!-- ================= Close-ticket Modal (ผูกกับ Knowledge Base) ================= -->
+  <!-- ================= Close-ticket Modal (ผูกกับ REPAIR_HISTORY) ================= -->
   <!-- มือถือ: ชิดล่างเป็น bottom sheet (นิ้วโป้งถึง + ไม่โดนคีย์บอร์ดดันจนล้น) · จอใหญ่: กลางจอเหมือนเดิม -->
   <div id="closeModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b border border-slate-200/80">
@@ -723,8 +794,8 @@
     </div>
   </div>
 
-  <!-- ================= KB Edit Modal (แก้ไขบทความฐานความรู้) ================= -->
-  <div id="kbEditModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
+  <!-- ================= Repair History Edit Modal (แก้ไขบันทึกประวัติการซ่อม) ================= -->
+  <div id="historyEditModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4">
     <div class="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b border border-slate-200/80">
       <div class="px-5 py-4 border-b" style="border-color:var(--line)">
         <div class="font-semibold text-slate-900 flex items-center gap-2"><span data-icon="pencil" data-icon-class="w-5 h-5 text-brand-600"></span>แก้ไขวิธีแก้ไขปัญหา</div>
@@ -733,17 +804,17 @@
       <div class="p-5 space-y-3">
         <div>
           <label class="text-xs font-medium" style="color:var(--ink-2)">ตั๋วต้นฉบับ</label>
-          <div id="kbEditTicketInfo" class="text-sm text-slate-800 mt-0.5"></div>
+          <div id="historyEditTicketInfo" class="text-sm text-slate-800 mt-0.5"></div>
         </div>
         <div>
           <label class="text-xs font-medium" style="color:var(--ink-2)">วิธีแก้ไขปัญหา</label>
-          <textarea id="kbEditResolution" rows="5" placeholder="ระบุวิธีแก้ไขปัญหา..."
+          <textarea id="historyEditResolution" rows="5" placeholder="ระบุวิธีแก้ไขปัญหา..."
                     class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1.5 resize-none focus:ring-2 focus:ring-brand-500 outline-none"></textarea>
         </div>
       </div>
       <div class="px-4 sm:px-5 pb-5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
-        <button id="kbEditCancelBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">ยกเลิก</button>
-        <button id="kbEditSaveBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors">บันทึกการแก้ไข</button>
+        <button id="historyEditCancelBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">ยกเลิก</button>
+        <button id="historyEditSaveBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors">บันทึกการแก้ไข</button>
       </div>
     </div>
   </div>
@@ -783,6 +854,38 @@
       <div class="px-4 sm:px-5 pb-5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
         <button id="masterCancelBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">ยกเลิก</button>
         <button id="masterSaveBtn" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-semibold text-white bg-brand-600 hover:bg-brand-700 transition-colors">บันทึก</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= Modal ยืนยันล้างตั๋วทั้งหมด (Admin เท่านั้น) ================= -->
+  <div id="purgeModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4" role="dialog" aria-modal="true" aria-labelledby="purgeModalTitle">
+    <div class="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-lg shadow-2xl max-h-[90dvh] overflow-y-auto safe-b border border-slate-200/80">
+      <div class="px-5 py-4 border-b" style="border-color:var(--line)">
+        <div id="purgeModalTitle" class="font-semibold text-red-700 flex items-center gap-2">
+          <span data-icon="triangle-alert" data-icon-class="w-5 h-5 text-red-600"></span>ยืนยันการล้างข้อมูลตั๋วทั้งหมด
+        </div>
+        <div class="text-xs mt-0.5" style="color:var(--ink-muted)">ข้อมูลตั๋ว ประวัติวิธีแก้ และไฟล์ใน Supabase Storage จะถูกลบถาวร (ย้อนกลับไม่ได้)</div>
+      </div>
+      <div class="p-5 space-y-3">
+        <div class="rounded-xl border border-red-200 bg-red-50/70 px-3.5 py-2.5 text-xs text-red-800 leading-relaxed">
+          เมื่อยืนยัน ระบบจะลบตั๋วและประวัติการซ่อม (REPAIR_HISTORY) ทั้งหมดในฐานข้อมูล รีเซ็ตเลขรันเป็น <b>TK-1</b>, ลบไฟล์ใน Supabase Storage และย้ายไฟล์ใน Google Drive เดิมลงถังขยะ
+        </div>
+        <div>
+          <label for="purgeConfirmInput" class="block text-xs font-medium" style="color:var(--ink-2)">
+            พิมพ์คำว่า <b class="text-red-700 select-all">ล้างตั๋วทั้งหมด</b> เพื่อยืนยัน
+          </label>
+          <input id="purgeConfirmInput" type="text" autocomplete="off" placeholder="ล้างตั๋วทั้งหมด"
+                 class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mt-1.5 focus:ring-2 focus:ring-red-500 outline-none">
+          <div id="purgeFormError" class="hidden text-xs text-red-600 mt-1.5 break-words"></div>
+        </div>
+      </div>
+      <div class="px-4 sm:px-5 pb-5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2">
+        <button id="purgeCancelBtn" type="button" class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">ยกเลิก</button>
+        <button id="purgeConfirmBtn" type="button" disabled
+                class="px-4 py-2.5 sm:py-2 min-h-[44px] sm:min-h-[38px] rounded-xl text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center justify-center gap-1.5 transition-colors">
+          <span data-icon="trash-2" data-icon-class="w-4 h-4"></span>ยืนยันล้างข้อมูลทั้งหมด
+        </button>
       </div>
     </div>
   </div>

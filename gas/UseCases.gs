@@ -24,9 +24,14 @@ function generateDocument(data, auth) {
   }
 }
 
+// key สำหรับจำเลขตั๋วที่จองไว้ — ผูกกับ reserveEpoch_() เพื่อล้างสิทธิ์เลขจองเก่าของทุกคนทันทีหลังรีเซ็ตระบบ
+function resvKey_(userId) {
+  return 'resv_' + reserveEpoch_() + '_' + userId;
+}
+
 // เลขที่จองไว้ของผู้ใช้คนนี้ (ยังไม่ถูกใช้) หรือออกเลขใหม่ — คืน { status, id }
 function reserveTicketId_(userId) {
-  const key = 'resv_' + userId;
+  const key = resvKey_(userId);
   const held = parseInt(cache_().get(key), 10) || 0;
   const r = withConn_(function (conn) {
     return ok_({ id: held && !ticketExists_(conn, held) ? held : nextTicketId_(conn) });
@@ -103,7 +108,7 @@ function createTicket(data, auth) {
   }
 
   // เลขที่จองไว้ตอนสร้างเอกสาร (เลขเดียวกับที่พิมพ์ในใบแจ้งซ่อม) — ไม่มี/ถูกใช้ไปแล้ว = ออกเลขใหม่
-  const resvKey = 'resv_' + reporterId;
+  const resvKey = resvKey_(reporterId);
   const reserved = parseInt(cache_().get(resvKey), 10) || 0;
 
   // ผู้ใช้ + ตั๋ว บันทึกพร้อมกัน — ตั๋วพังแล้วชื่อผู้ใช้ไม่ถูกเขียนทับไปครึ่งทาง
@@ -302,12 +307,12 @@ function updateUserRole(data) {
 }
 
 /* ---------------------------------------------------------------------------
-   KNOWLEDGE_BASE (ประวัติการแจ้งซ่อม / วิธีแก้ไขปัญหา)
+   REPAIR_HISTORY (ประวัติการแจ้งซ่อม / วิธีแก้ไขปัญหา)
    --------------------------------------------------------------------------- */
 
 // data = { q, categoryId: id | 'none' (ไม่มีหมวด) | ว่าง (ทุกหมวด), page, pageSize, facets }
 // facets = แนบยอดต่อหมวดสำหรับชิพกรอง (หน้าเว็บขอตอนเข้าหน้าครั้งแรก / หลังแก้ข้อมูล)
-function getKnowledgeBase(data) {
+function getRepairHistory(data) {
   data = data || {};
   const f = { q: likePattern_(data.q), categoryId: data.categoryId === 'none' ? 'none' : toId_(data.categoryId) };
   const pg = pageArgs_(data);
@@ -315,54 +320,54 @@ function getKnowledgeBase(data) {
 
   const run = function () {
     return withConn_(function (conn) {
-      const total = countArticles_(conn, f);
+      const total = countRepairHistory_(conn, f);
       const page = clampPage_(pg.page, pg.size, total);
       const res = {
-        articles: findArticlesPage_(conn, f, pg.size, (page - 1) * pg.size),
+        records: findRepairHistoryPage_(conn, f, pg.size, (page - 1) * pg.size),
         total: total, page: page, pageSize: pg.size
       };
-      if (facets) res.categories = countArticlesByCategory_(conn);
+      if (facets) res.categories = countRepairHistoryByCategory_(conn);
       return ok_(res);
     });
   };
-  return f.q ? run() : cachedRead_('kb_' + argsKey_([f, pg, facets]), run);
+  return f.q ? run() : cachedRead_('history_' + argsKey_([f, pg, facets]), run);
 }
 
 // ตอนปิดงานพร้อมกรอกวิธีแก้ไข — ผู้บันทึก = auth.userId
-function addKnowledgeArticle(data, auth) {
+function addRepairHistory(data, auth) {
   const ticketId = toId_(data && data.ticketId);
   const resolutionText = cleanText_(data && data.resolutionText);
   if (!ticketId)       return fail_('ไม่ได้ระบุ ticketId');
   if (!resolutionText) return fail_('ไม่ได้ระบุวิธีแก้ไขปัญหา');
 
   return withConn_(function (conn) {
-    if (insertArticleFromTicket_(conn, ticketId, resolutionText, (auth && auth.userId) || '') === 0) {
+    if (insertRepairHistoryFromTicket_(conn, ticketId, resolutionText, (auth && auth.userId) || '') === 0) {
       return fail_('ไม่พบตั๋ว ' + ticketCode_(ticketId));
     }
     return ok_();
   });
 }
 
-function updateKnowledgeArticle(data) {
-  const kbId = toId_(data && data.kbId);
+function updateRepairHistory(data) {
+  const historyId = toId_(data && data.historyId);
   const resolutionText = cleanText_(data && data.resolutionText);
-  if (!kbId)           return fail_('ไม่ได้ระบุ kbId');
+  if (!historyId)      return fail_('ไม่ได้ระบุ historyId');
   if (!resolutionText) return fail_('วิธีแก้ไขปัญหาห้ามว่าง');
 
   return withConn_(function (conn) {
-    if (updateArticleText_(conn, kbId, resolutionText) === 0) return fail_('ไม่พบบทความ KB-' + kbId);
-    return ok_({ message: 'แก้ไขบทความ KB-' + kbId + ' สำเร็จ' });
+    if (updateRepairHistoryText_(conn, historyId, resolutionText) === 0) return fail_('ไม่พบประวัติการซ่อม RH-' + historyId);
+    return ok_({ message: 'แก้ไขประวัติการซ่อม RH-' + historyId + ' สำเร็จ' });
   });
 }
 
 // ลบถาวร — ไม่กระทบตั๋วต้นฉบับ
-function deleteKnowledgeArticle(data) {
-  const kbId = toId_(data && data.kbId);
-  if (!kbId) return fail_('ไม่ได้ระบุ kbId');
+function deleteRepairHistory(data) {
+  const historyId = toId_(data && data.historyId);
+  if (!historyId) return fail_('ไม่ได้ระบุ historyId');
 
   return withConn_(function (conn) {
-    if (deleteArticle_(conn, kbId) === 0) return fail_('ไม่พบบทความ KB-' + kbId);
-    return ok_({ message: 'ลบบทความ KB-' + kbId + ' สำเร็จ' });
+    if (deleteRepairHistory_(conn, historyId) === 0) return fail_('ไม่พบประวัติการซ่อม RH-' + historyId);
+    return ok_({ message: 'ลบประวัติการซ่อม RH-' + historyId + ' สำเร็จ' });
   });
 }
 
@@ -517,4 +522,67 @@ function deleteMasterItem(data) {
     clearMasterCache_();
     return ok_({ message: 'ลบ' + t.m.label + 'สำเร็จ' });
   });
+}
+
+/* ---------------------------------------------------------------------------
+   PURGE ALL TICKETS (ล้างตั๋วทั้งหมดใน DB + Supabase Storage + Google Drive)
+   --------------------------------------------------------------------------- */
+
+// ขั้นตอนล้างข้อมูลทั้งหมด: ล้างใน DB ผ่าน Transaction ก่อน (พังแล้วไม่แตะไฟล์) -> รีเซ็ตเลขจอง -> ล้าง Storage และ Drive
+function executePurgeAllTickets_() {
+  const dbTx = withTx_(function (conn) {
+    const urls = findAllTicketFileUrls_(conn);
+    const counts = purgeAllTicketsAndHistory_(conn);
+    return ok_({ urls: urls, ticketsDeleted: counts.ticketsDeleted, historyDeleted: counts.historyDeleted });
+  });
+  if (!dbTx || dbTx.status === 'error') return dbTx || fail_('ล้างข้อมูลในฐานข้อมูลไม่สำเร็จ');
+
+  // เปลี่ยนเลขรอบจองตั๋วทันที เพื่อไม่ให้ใครส่งตั๋วด้วยเลขเก่าที่จองค้างไว้ก่อนล้างระบบ
+  bumpReserveEpoch_();
+
+  let storageRes = { deleted: 0, errors: [] };
+  try {
+    storageRes = purgeStorageFiles_(dbTx.urls);
+  } catch (e) {
+    storageRes = { deleted: 0, errors: ['ล้างไฟล์ใน Supabase Storage ไม่สำเร็จ: ' + (e.message || e.toString())] };
+  }
+
+  let driveRes = { trashed: 0, errors: [] };
+  try {
+    driveRes = purgeDriveFiles_(dbTx.urls);
+  } catch (e) {
+    driveRes = { trashed: 0, errors: ['ล้างไฟล์ใน Google Drive ไม่สำเร็จ: ' + (e.message || e.toString())] };
+  }
+
+  const warnings = [].concat(storageRes.errors || [], driveRes.errors || []);
+  return ok_({
+    message: 'ล้างข้อมูลตั๋วทั้งหมดเรียบร้อยแล้ว',
+    ticketsDeleted: dbTx.ticketsDeleted,
+    historyDeleted: dbTx.historyDeleted,
+    storageDeleted: storageRes.deleted,
+    driveTrashed: driveRes.trashed,
+    warnings: warnings
+  });
+}
+
+// API สำหรับหน้า Admin -> ตั้งค่า (ACL บังคับเฉพาะ Admin และต้องส่งคำยืนยันตรงเป๊ะ)
+function purgeAllTickets(data) {
+  const phrase = cleanText_(data && data.confirmText);
+  if (phrase !== PURGE_CONFIRM_TEXT) {
+    return fail_('กรุณาพิมพ์คำยืนยัน "' + PURGE_CONFIRM_TEXT + '" ให้ถูกต้อง');
+  }
+  return executePurgeAllTickets_();
+}
+
+// ฟังก์ชันสำหรับสั่งล้างตั๋วทั้งหมดจากหน้า Google Apps Script Editor โดยตรง
+// วิธีใช้: เลือก resetAllTicketsManual จากเมนูฟังก์ชันด้านบนแล้วกด Run (ดูผลลัพธ์ใน Execution log)
+function resetAllTicketsManual() {
+  try {
+    const res = executePurgeAllTickets_();
+    if (res && res.status === 'success') bumpDataVersion_();
+    if (typeof Logger !== 'undefined' && Logger.log) Logger.log(JSON.stringify(res, null, 2));
+    return res;
+  } finally {
+    closeRequestConn_();
+  }
 }

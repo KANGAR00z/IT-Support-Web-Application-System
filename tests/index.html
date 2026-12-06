@@ -30,7 +30,7 @@ CREATE TABLE "TICKET" ("Ticket_ID" serial PRIMARY KEY, "Created_Date" timestampt
   "Status" smallint NOT NULL CHECK ("Status" BETWEEN 1 AND 3), "IT_In_Charge" varchar(50) REFERENCES "USER",
   "Branch_ID" int REFERENCES "BRANCH", "Dept_ID" int REFERENCES "DEPARTMENT", "Deleted_At" timestamptz, "Deleted_By" varchar(50) REFERENCES "USER",
   "Contact_Phone" varchar(30));
-CREATE TABLE "KNOWLEDGE_BASE" ("KB_ID" serial PRIMARY KEY, "Ticket_ID" int NOT NULL REFERENCES "TICKET", "Category_ID" int REFERENCES "ISSUE_CATEGORY",
+CREATE TABLE "REPAIR_HISTORY" ("History_ID" serial PRIMARY KEY, "Ticket_ID" int NOT NULL REFERENCES "TICKET", "Category_ID" int REFERENCES "ISSUE_CATEGORY",
   "Resolution_Text" text NOT NULL, "Created_Date" timestamptz DEFAULT now(), "Created_By" varchar(50) NOT NULL REFERENCES "USER");
 `);
 
@@ -98,8 +98,8 @@ await ins('ISSUE_CATEGORY', ['Category_ID', 'Category_Name'], S.cats.map(c => [c
 await ins('USER', ['LINE_User_ID', 'Full_Name', 'Position', 'Role', 'Branch_ID', 'Dept_ID'], S.users.map(u => [u.id, u.name, u.pos, u.role, u.branch, u.dept]));
 await ins('TICKET', ['Ticket_ID', 'Created_Date', 'Accepted_Date', 'Closed_Date', 'LINE_User_ID', 'Office_ID', 'Category_ID', 'Issue_Detail', 'Status', 'IT_In_Charge', 'Branch_ID', 'Dept_ID', 'Deleted_At', 'Deleted_By'],
   S.tickets.map(t => [t.id, iso(t.created), iso(t.accepted), iso(t.closed), t.rep, t.office, t.cat, t.detail, t.status, t.it, t.branch, t.dept, iso(t.deleted), t.deleted ? 'Uadmin' : null]));
-await ins('KNOWLEDGE_BASE', ['KB_ID', 'Ticket_ID', 'Category_ID', 'Resolution_Text', 'Created_Date', 'Created_By'], S.kb.map(k => [k.id, k.ticket, k.cat, k.text, iso(k.created), k.by]));
-await db.exec(`SELECT setval(pg_get_serial_sequence('"TICKET"','Ticket_ID'), 1000); SELECT setval(pg_get_serial_sequence('"KNOWLEDGE_BASE"','KB_ID'), 1000);`);
+await ins('REPAIR_HISTORY', ['History_ID', 'Ticket_ID', 'Category_ID', 'Resolution_Text', 'Created_Date', 'Created_By'], S.kb.map(k => [k.id, k.ticket, k.cat, k.text, iso(k.created), k.by]));
+await db.exec(`SELECT setval(pg_get_serial_sequence('"TICKET"','Ticket_ID'), 1000); SELECT setval(pg_get_serial_sequence('"REPAIR_HISTORY"','History_ID'), 1000);`);
 window.SEED = S;
 window.SEED_NOW = NOW;
 log('seeded: ' + S.tickets.length + ' tickets, ' + S.users.length + ' users, ' + S.kb.length + ' kb');
@@ -159,17 +159,53 @@ window.PropertiesService = {
     getProperty: (k) => {
       if (k === 'SUPABASE_URL') return TEST_SUPABASE_URL;
       if (k === 'SUPABASE_SERVICE_ROLE_KEY') return TEST_SUPABASE_KEY;
-      return 'CH';
+      if (k === 'LIFF_CHANNEL_ID') return 'CH';
+      return null;
     },
   }),
 };
 window.__sub = 'Uadmin';   // who is calling (set by tests)
-// จำลอง Supabase Storage ไว้ในหน่วยความจำ (ลบ DriveApp ออกทั้งหมด เพื่อยืนยันว่า gas/ ไม่เรียก Drive อีกต่อไป)
+// จำลอง Supabase Storage ไว้ในหน่วยความจำ (รองรับอัปโหลด, ลบรายไฟล์, ลิสต์โฟลเดอร์ และลบเป็นชุด)
 window.__storage = {};
+// จำลอง Google Drive เดิมเฉพาะสำหรับคำสั่งล้างไฟล์เก่า (purgeDriveFiles_)
+window.__driveFolderFiles = {
+  '1wQSNqJ0QHgm9hKaVf4sm0_fIXprEpSsc': []
+};
+window.__driveFilesById = {};
+window.DriveApp = {
+  getFolderById: (fid) => {
+    const list = (window.__driveFolderFiles[fid] || []).slice();
+    let idx = 0;
+    return {
+      getFiles: () => ({
+        hasNext: () => idx < list.length,
+        next: () => list[idx++]
+      })
+    };
+  },
+  getFileById: (id) => {
+    const f = window.__driveFilesById[id];
+    if (!f) throw new Error('Drive file not found: ' + id);
+    return f;
+  }
+};
 let callSeq = 0;
 let uuidSeq = 0;
 window.UrlFetchApp = {
   fetch: (u, o) => {
+    const storageListPrefix = TEST_SUPABASE_URL + '/storage/v1/object/list/';
+    if (String(u).startsWith(storageListPrefix)) {
+      const headers = (o && o.headers) || {};
+      if (headers.apikey !== TEST_SUPABASE_KEY || headers.Authorization) {
+        return { getResponseCode: () => 401, getContentText: () => '{"error":"Unauthorized"}' };
+      }
+      const payload = JSON.parse((o && o.payload) || '{}');
+      const prefix = String(payload.prefix || '').replace(/\/+$/, '');
+      const items = Object.keys(window.__storage)
+        .filter(p => p.startsWith(prefix + '/') && !window.__storage[p].deleted)
+        .map((p, i) => ({ id: 'obj-' + i, name: p.slice(prefix.length + 1) }));
+      return { getResponseCode: () => 200, getContentText: () => JSON.stringify(items) };
+    }
     const storagePrefix = TEST_SUPABASE_URL + '/storage/v1/object/';
     if (String(u).startsWith(storagePrefix)) {
       const headers = (o && o.headers) || {};
@@ -181,11 +217,11 @@ window.UrlFetchApp = {
       const slash = rest.indexOf('/');
       const bucket = slash >= 0 ? rest.slice(0, slash) : '';
       const objectPath = slash >= 0 ? rest.slice(slash + 1) : '';
+      const method = String((o && o.method) || 'get').toLowerCase();
       // จำลองกฎของ Supabase Storage: ชื่อไฟล์ต้องเป็นตัวอักษรภาษาอังกฤษล้วน ไม่มีช่องว่าง (ไม่งั้นคืน 400 InvalidKey)
       if (!bucket || !/^(pdfs|images)\/[A-Za-z0-9._-]+$/.test(objectPath)) {
         return { getResponseCode: () => 400, getContentText: () => '{"statusCode":"400","error":"InvalidKey"}' };
       }
-      const method = String((o && o.method) || 'get').toLowerCase();
       if (method === 'post') {
         window.__storage[objectPath] = window.__storage[objectPath] || { deleted: false, contentType: o.contentType };
         return { getResponseCode: () => 200, getContentText: () => JSON.stringify({ Key: bucket + '/' + objectPath }) };
@@ -205,6 +241,7 @@ window.UrlFetchApp = {
       getContentText: () => JSON.stringify({ aud: 'CH', sub: o.payload.id_token, exp: Date.now() / 1000 + 600 }),
     };
   },
+  fetchAll: (reqs) => (reqs || []).map(r => window.UrlFetchApp.fetch(r.url, r)),
 };
 const enc = new TextEncoder();
 window.Utilities = {

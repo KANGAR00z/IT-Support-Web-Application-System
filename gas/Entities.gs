@@ -22,6 +22,12 @@ const API_VERSION = 2;
 // ชื่อถังเก็บไฟล์ (Bucket) ใน Supabase Storage สำหรับเก็บใบแจ้งซ่อม PDF และรูปอาการเสีย
 const STORAGE_BUCKET = 'fast-ticket-files';
 
+// โฟลเดอร์ Google Drive เดิมที่เคยใช้เก็บใบแจ้งซ่อม PDF และรูปอาการเสีย (ใช้ตอนสั่งล้างไฟล์ค้างเก่า)
+const LEGACY_DRIVE_FOLDER_ID = '1wQSNqJ0QHgm9hKaVf4sm0_fIXprEpSsc';
+
+// ข้อความยืนยันก่อนล้างข้อมูลตั๋วทั้งหมด — ต้องพิมพ์ตรงกันทั้งฝั่งหน้าเว็บและฝั่งเซิร์ฟเวอร์
+const PURGE_CONFIRM_TEXT = 'ล้างตั๋วทั้งหมด';
+
 // รูปอาการเสียที่แนบมากับการแจ้งซ่อม — หน้าเว็บย่อเป็น JPEG ด้านยาว ≤1600px ก่อนส่ง (~0.2-0.6MB)
 // เพดานนี้กันคนยิง API ตรงด้วยไฟล์ใหญ่ · ชนิดไฟล์ -> นามสกุลที่ใช้ตั้งชื่อไฟล์ใน Supabase Storage
 const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
@@ -109,4 +115,12 @@ function storageObjectPath_(url) {
   if (idx < 0) return '';
   const path = cleanUrl.slice(idx + marker.length);
   return /^(pdfs|images)\/[A-Za-z0-9._-]+$/.test(path) ? path : '';
+}
+
+// ดึง File ID ของ Google Drive จากลิงก์เก่า — คืน '' หากไม่ใช่ลิงก์ drive.google.com
+function driveFileId_(url) {
+  const s = String(url || '').trim();
+  if (!/^https?:\/\/drive\.google\.com\//i.test(s)) return '';
+  const m = s.match(/[-\w]{25,}/);
+  return m ? m[0] : '';
 }

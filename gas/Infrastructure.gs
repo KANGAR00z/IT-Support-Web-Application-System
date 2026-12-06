@@ -58,6 +58,17 @@ function cache_() { return CacheService.getScriptCache(); }
 const READ_CACHE_TTL = 600;          // วินาที — เพดานความค้างถ้ามีคนแก้ตรงใน Supabase (ไม่ผ่านระบบ)
 const CACHE_CHUNK = 90000;           // CacheService รับค่าละไม่เกิน 100KB -> แบ่งก้อน
 const DATA_VER_KEY = 'data_ver';
+const RESV_EPOCH_KEY = 'resv_epoch'; // เลขรอบของการจองเลขตั๋ว — เปลี่ยนเมื่อล้างตั๋วทั้งหมดเพื่อยกเลิกเลขจองเก่าทันที
+
+function reserveEpoch_() {
+  let v = cache_().get(RESV_EPOCH_KEY);
+  if (!v) { v = '0'; cache_().put(RESV_EPOCH_KEY, v, 21600); }
+  return v;
+}
+
+function bumpReserveEpoch_() {
+  cache_().put(RESV_EPOCH_KEY, String(Date.now()) + '_' + Math.floor(Math.random() * 1e6), 21600);
+}
 
 // เลขเวอร์ชันข้อมูล — ทุกคำสั่งเขียนที่สำเร็จเปลี่ยนเลขนี้ (bumpDataVersion_ ใน doPost)
 // แคชของผลอ่านผูกกับเลขนี้ในชื่อ key: เขียนเมื่อไหร่ แคชเก่าทั้งหมดใช้ไม่ได้ทันทีโดยไม่ต้องไล่ลบ
@@ -104,7 +115,7 @@ function cacheGetObj_(key) {
 // ผลอ่านที่แคชได้: key ผูกเลขเวอร์ชันข้อมูล · แคชเฉพาะผลที่สำเร็จ
 // name ต้องแยกตามผู้ใช้เองถ้าผลต่างกันตามคน (เช่น 'my_' + userId) · เรียกหลังผ่าน ACL แล้วเท่านั้น
 // READ_CACHE_PREFIX: เปลี่ยนเมื่อรูปข้อมูลเปลี่ยนจาก SQL (ไม่ผ่านระบบ = ไม่เปลี่ยนเลขเวอร์ชันข้อมูลให้)
-const READ_CACHE_PREFIX = 'rd4_';   // rd4: ตั๋วมี phone + imageUrl (2026-11-02)
+const READ_CACHE_PREFIX = 'rd6_';   // rd6: เพิ่มยอดรายสาขา (branches) ใน getDashboard
 
 function cachedRead_(name, fn) {
   const key = READ_CACHE_PREFIX + name + '_' + dataVersion_();
@@ -292,4 +303,175 @@ function deleteStorageFile_(objectPath) {
   // ถ้าลบสำเร็จ (2xx) หรือไฟล์ไม่มีอยู่แล้ว (404) ถือว่าเรียบร้อย
   if ((code >= 200 && code < 300) || code === 404) return '';
   return 'ลบไฟล์จาก Supabase Storage ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText();
+}
+
+// ดึงรายชื่อไฟล์ภายในโฟลเดอร์ของ Supabase Storage (สูงสุดรอบละ 100 ไฟล์)
+function listStorageFolder_(folder) {
+  const cfg = supabaseStorageConfig_();
+  const endpoint = cfg.url + '/storage/v1/object/list/' + STORAGE_BUCKET;
+  const res = UrlFetchApp.fetch(endpoint, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: storageHeaders_(cfg),
+    payload: JSON.stringify({
+      prefix: folder,
+      limit: 100,
+      offset: 0,
+      sortBy: { column: 'name', order: 'asc' }
+    }),
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  if (code < 200 || code >= 300) {
+    throw new Error('อ่านรายชื่อไฟล์ใน Supabase Storage/' + folder + ' ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText());
+  }
+  const rows = JSON.parse(res.getContentText() || '[]');
+  const paths = [];
+  (rows || []).forEach(function (item) {
+    // ไฟล์จริงใน Storage จะมีทั้ง id และ name (โฟลเดอร์ย่อยที่ว่างหรือไฟล์ placeholder ไม่ต้องนับ)
+    if (!item || !item.id || !item.name || item.name === '.emptyFolderPlaceholder') return;
+    const p = folder + '/' + item.name;
+    if (/^(pdfs|images)\/[A-Za-z0-9._-]+$/.test(p)) paths.push(p);
+  });
+  return paths;
+}
+
+// ลบไฟล์เป็นชุดจาก Supabase Storage (ส่ง DELETE รายไฟล์แบบไม่มี body เพราะ UrlFetchApp ของ GAS ไม่รองรับ body ในคำสั่ง DELETE)
+// ใช้ UrlFetchApp.fetchAll เพื่อยิงลบพร้อมกันเป็นชุด (เร็วกว่ายิงทีละไฟล์) และแยกกรณี 2xx กับ 404 เพื่อไม่ให้นับซ้ำ
+function deleteStorageBatch_(paths) {
+  if (!paths || !paths.length) return { deleted: 0, errors: [] };
+  const valid = paths.filter(function (p) { return /^(pdfs|images)\/[A-Za-z0-9._-]+$/.test(p); });
+  if (!valid.length) return { deleted: 0, errors: [] };
+
+  const cfg = supabaseStorageConfig_();
+  let deleted = 0;
+  const errors = [];
+
+  if (typeof UrlFetchApp.fetchAll === 'function') {
+    const reqs = valid.map(function (p) {
+      return {
+        url: cfg.url + '/storage/v1/object/' + STORAGE_BUCKET + '/' + p,
+        method: 'delete',
+        headers: storageHeaders_(cfg),
+        muteHttpExceptions: true
+      };
+    });
+    const responses = UrlFetchApp.fetchAll(reqs);
+    responses.forEach(function (res, idx) {
+      const code = res.getResponseCode();
+      if (code >= 200 && code < 300) deleted++;
+      else if (code !== 404) {
+        errors.push('ลบไฟล์ ' + valid[idx] + ' ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText());
+      }
+    });
+    return { deleted: deleted, errors: errors };
+  }
+
+  valid.forEach(function (p) {
+    const endpoint = cfg.url + '/storage/v1/object/' + STORAGE_BUCKET + '/' + p;
+    const res = UrlFetchApp.fetch(endpoint, {
+      method: 'delete',
+      headers: storageHeaders_(cfg),
+      muteHttpExceptions: true
+    });
+    const code = res.getResponseCode();
+    if (code >= 200 && code < 300) deleted++;
+    else if (code !== 404) {
+      errors.push('ลบไฟล์ ' + p + ' ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText());
+    }
+  });
+  return { deleted: deleted, errors: errors };
+}
+
+// ล้างไฟล์ทั้งหมดในโฟลเดอร์ pdfs/ และ images/ ของ Supabase Storage รวมถึงไฟล์จาก URL ที่ระบุไว้ใน DB
+function purgeStorageFiles_(extraUrls) {
+  let deleted = 0;
+  const errors = [];
+  const handled = {};
+
+  ['pdfs', 'images'].forEach(function (folder) {
+    for (let round = 0; round < 50; round++) {
+      let paths = [];
+      try {
+        paths = listStorageFolder_(folder);
+      } catch (e) {
+        errors.push(e.message || e.toString());
+        break;
+      }
+      if (!paths.length) break;
+      paths.forEach(function (p) { handled[p] = true; });
+      const res = deleteStorageBatch_(paths);
+      deleted += res.deleted;
+      if (res.errors.length) {
+        res.errors.forEach(function (msg) { errors.push(msg); });
+      }
+      // หยุดทันทีหากลบไม่ได้เลยแม้แต่ไฟล์เดียวเพื่อป้องกันการวนลูปไม่รู้จบ
+      if (res.deleted === 0) break;
+    }
+  });
+
+  // เก็บตกไฟล์ใน Supabase Storage ที่อ้างอิงอยู่ใน TICKET แต่ไม่ได้ถูกลบในรอบข้างต้น
+  const stray = [];
+  (extraUrls || []).forEach(function (u) {
+    const p = storageObjectPath_(u);
+    if (p && !handled[p]) {
+      handled[p] = true;
+      stray.push(p);
+    }
+  });
+  if (stray.length) {
+    const strayRes = deleteStorageBatch_(stray);
+    deleted += strayRes.deleted;
+    strayRes.errors.forEach(function (msg) { errors.push(msg); });
+  }
+
+  return { deleted: deleted, errors: errors };
+}
+
+// ย้ายไฟล์ทั้งหมดในโฟลเดอร์ Google Drive เดิม + ลิงก์ Drive ที่ค้างใน TICKET ลงถังขยะ
+function purgeDriveFiles_(extraUrls) {
+  if (typeof DriveApp === 'undefined') {
+    return { trashed: 0, errors: ['ไม่ได้เปิดสิทธิ์เข้าถึง Google Drive (DriveApp)'] };
+  }
+  let trashed = 0;
+  const errors = [];
+  const seen = {};
+
+  const folderId = String(
+    PropertiesService.getScriptProperties().getProperty('LEGACY_DRIVE_FOLDER_ID') || LEGACY_DRIVE_FOLDER_ID || ''
+  ).trim();
+
+  if (folderId) {
+    try {
+      const files = DriveApp.getFolderById(folderId).getFiles();
+      while (files.hasNext()) {
+        const file = files.next();
+        const fid = file.getId();
+        seen[fid] = true;
+        if (!file.isTrashed()) {
+          file.setTrashed(true);
+          trashed++;
+        }
+      }
+    } catch (e) {
+      errors.push('ล้างไฟล์ในโฟลเดอร์ Google Drive ไม่สำเร็จ: ' + (e.message || e.toString()));
+    }
+  }
+
+  (extraUrls || []).forEach(function (u) {
+    const fid = driveFileId_(u);
+    if (!fid || seen[fid]) return;
+    seen[fid] = true;
+    try {
+      const f = DriveApp.getFileById(fid);
+      if (f && !f.isTrashed()) {
+        f.setTrashed(true);
+        trashed++;
+      }
+    } catch (e) {
+      errors.push('ย้ายไฟล์ Google Drive (' + fid + ') ลงถังขยะไม่สำเร็จ: ' + (e.message || e.toString()));
+    }
+  });
+
+  return { trashed: trashed, errors: errors };
 }

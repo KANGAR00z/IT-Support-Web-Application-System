@@ -37,9 +37,9 @@ function ticketSelect(withResolution, extraCol) {
       u."Full_Name"  AS "Reporter_Name",
       it."Full_Name" AS "Assignee_Name"` +
     (withResolution ? `,
-      (SELECT kb."Resolution_Text" FROM "KNOWLEDGE_BASE" kb
-        WHERE kb."Ticket_ID" = t."Ticket_ID"
-        ORDER BY kb."Created_Date" DESC LIMIT 1) AS "Resolution_Text"` : '') +
+      (SELECT rh."Resolution_Text" FROM "REPAIR_HISTORY" rh
+        WHERE rh."Ticket_ID" = t."Ticket_ID"
+        ORDER BY rh."Created_Date" DESC LIMIT 1) AS "Resolution_Text"` : '') +
     (extraCol ? ',\n      ' + extraCol : '') + TICKET_FROM;
 }
 
@@ -146,6 +146,12 @@ export async function readDashboard(db, agingDays) {
           SELECT o."Province" AS province, o."Office_Name" AS office, COUNT(*) AS n FROM a
           LEFT JOIN "EXCISE_OFFICE" o ON o."Office_ID" = a."Office_ID"
           GROUP BY 1, 2) x),
+      'branches', (SELECT COALESCE(json_agg(json_build_object(
+            'province', x.province, 'office', x.office, 'branch', x.branch, 'n', x.n)), '[]'::json) FROM (
+          SELECT o."Province" AS province, o."Office_Name" AS office, b."Branch_Name" AS branch, COUNT(*) AS n FROM a
+          LEFT JOIN "EXCISE_OFFICE" o ON o."Office_ID" = a."Office_ID"
+          LEFT JOIN "BRANCH" b ON b."Branch_ID" = a."Branch_ID"
+          GROUP BY 1, 2, 3) x),
       'staff', (SELECT COALESCE(json_agg(json_build_object('name', x.name, 'n', x.n)), '[]'::json) FROM (
           SELECT COALESCE(it."Full_Name", a."IT_In_Charge") AS name, COUNT(*) AS n FROM a
           LEFT JOIN "USER" it ON it."LINE_User_ID" = a."IT_In_Charge"
@@ -303,54 +309,54 @@ export async function findProfile(db, userId) {
 }
 
 /* ---------------------------------------------------------------------------
-   KNOWLEDGE_BASE
+   REPAIR_HISTORY (ประวัติการแจ้งซ่อมและวิธีแก้ไขปัญหา)
    --------------------------------------------------------------------------- */
 
-const KB_FROM = `
-    FROM "KNOWLEDGE_BASE" kb
-    LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID"  = kb."Category_ID"
-    LEFT JOIN "TICKET"         t ON t."Ticket_ID"    = kb."Ticket_ID"
-    LEFT JOIN "USER"           u ON u."LINE_User_ID" = kb."Created_By"`;
+const HISTORY_FROM = `
+    FROM "REPAIR_HISTORY" rh
+    LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID"  = rh."Category_ID"
+    LEFT JOIN "TICKET"         t ON t."Ticket_ID"    = rh."Ticket_ID"
+    LEFT JOIN "USER"           u ON u."LINE_User_ID" = rh."Created_By"`;
 
 // categoryId: 0 = ทุกหมวด · 'none' = ไม่มีหมวด (NULL) · ตัวเลข = หมวดนั้น
-function articleWhere(f, p) {
+function historyWhere(f, p) {
   const w = [];
-  if (f.categoryId === 'none') w.push('kb."Category_ID" IS NULL');
-  else if (f.categoryId) w.push(`kb."Category_ID" = ${p.add(f.categoryId)}::int`);
-  if (f.q) w.push(`concat_ws(' ', 'TK-' || kb."Ticket_ID", t."Issue_Detail", kb."Resolution_Text") ILIKE ${p.add(f.q)}::text`);
+  if (f.categoryId === 'none') w.push('rh."Category_ID" IS NULL');
+  else if (f.categoryId) w.push(`rh."Category_ID" = ${p.add(f.categoryId)}::int`);
+  if (f.q) w.push(`concat_ws(' ', 'TK-' || rh."Ticket_ID", t."Issue_Detail", rh."Resolution_Text") ILIKE ${p.add(f.q)}::text`);
   return w.length ? w.join(' AND ') : 'TRUE';
 }
 
-export async function countArticles(db, f) {
+export async function countRepairHistory(db, f) {
   const p = params();
-  const rows = await db.q(`SELECT COUNT(*)::int AS n${KB_FROM} WHERE ${articleWhere(f, p)}`, p.list);
+  const rows = await db.q(`SELECT COUNT(*)::int AS n${HISTORY_FROM} WHERE ${historyWhere(f, p)}`, p.list);
   return num(rows[0].n);
 }
 
 // ชิพหมวดหมู่: ยอดต่อหมวดของประวัติทั้งหมด (ไม่สนคำค้น) · id = null คือไม่มีหมวด
-export async function countArticlesByCategory(db) {
+export async function countRepairHistoryByCategory(db) {
   const rows = await db.q(
-    'SELECT kb."Category_ID" AS id, c."Category_Name" AS name, COUNT(*)::int AS n' +
-    ' FROM "KNOWLEDGE_BASE" kb LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID" = kb."Category_ID"' +
+    'SELECT rh."Category_ID" AS id, c."Category_Name" AS name, COUNT(*)::int AS n' +
+    ' FROM "REPAIR_HISTORY" rh LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID" = rh."Category_ID"' +
     ' GROUP BY 1, 2 ORDER BY n DESC, 1');
   return rows.map((r) => ({ id: r.id === null || r.id === undefined ? null : num(r.id), name: str(r.name), n: num(r.n) }));
 }
 
-export async function findArticlesPage(db, f, size, offset) {
+export async function findRepairHistoryPage(db, f, size, offset) {
   const p = params();
-  const where = articleWhere(f, p);
+  const where = historyWhere(f, p);
   const rows = await db.q(`
     SELECT
-      kb."KB_ID", kb."Ticket_ID", kb."Resolution_Text", kb."Created_Date", kb."Created_By",
+      rh."History_ID", rh."Ticket_ID", rh."Resolution_Text", rh."Created_Date", rh."Created_By",
       c."Category_Name", t."Issue_Detail", t."Doc_PDF_URL",
-      u."Full_Name" AS "Author_Name"` + KB_FROM + `
+      u."Full_Name" AS "Author_Name"` + HISTORY_FROM + `
     WHERE ${where}
-    ORDER BY kb."Created_Date" DESC, kb."KB_ID" DESC
+    ORDER BY rh."Created_Date" DESC, rh."History_ID" DESC
     LIMIT ${p.add(size)}::int OFFSET ${p.add(offset)}::int`, p.list);
   return rows.map((r) => {
     const ticketId = num(r.Ticket_ID);
     return {
-      id: num(r.KB_ID), ticketId, ticketCode: ticketCode(ticketId),
+      id: num(r.History_ID), ticketId, ticketCode: ticketCode(ticketId),
       category: str(r.Category_Name), detail: str(r.Issue_Detail), resolution: str(r.Resolution_Text),
       pdfUrl: str(r.Doc_PDF_URL), author: str(r.Author_Name) || '-', createdAt: iso(r.Created_Date),
     };
@@ -358,22 +364,22 @@ export async function findArticlesPage(db, f, size, offset) {
 }
 
 // หมวดหมู่คัดลอกจากตัวตั๋ว · Created_By เป็น FK -> USER
-export async function insertArticleFromTicket(db, ticketId, resolutionText, createdBy) {
+export async function insertRepairHistoryFromTicket(db, ticketId, resolutionText, createdBy) {
   const rows = await db.q(`
-    INSERT INTO "KNOWLEDGE_BASE" ("Ticket_ID", "Category_ID", "Resolution_Text", "Created_Date", "Created_By")
+    INSERT INTO "REPAIR_HISTORY" ("Ticket_ID", "Category_ID", "Resolution_Text", "Created_Date", "Created_By")
     SELECT $1::int, "Category_ID", $2::text, NOW(), $3::text
     FROM "TICKET" WHERE "Ticket_ID" = $1::int AND "Deleted_At" IS NULL RETURNING 1`,
     [ticketId, resolutionText, createdBy || null]);
   return rows.length;
 }
 
-export async function updateArticleText(db, kbId, resolutionText) {
-  const rows = await db.q('UPDATE "KNOWLEDGE_BASE" SET "Resolution_Text" = $1::text WHERE "KB_ID" = $2::int RETURNING 1', [resolutionText, kbId]);
+export async function updateRepairHistoryText(db, historyId, resolutionText) {
+  const rows = await db.q('UPDATE "REPAIR_HISTORY" SET "Resolution_Text" = $1::text WHERE "History_ID" = $2::int RETURNING 1', [resolutionText, historyId]);
   return rows.length;
 }
 
-export async function deleteArticle(db, kbId) {
-  const rows = await db.q('DELETE FROM "KNOWLEDGE_BASE" WHERE "KB_ID" = $1::int RETURNING 1', [kbId]);
+export async function deleteRepairHistory(db, historyId) {
+  const rows = await db.q('DELETE FROM "REPAIR_HISTORY" WHERE "History_ID" = $1::int RETURNING 1', [historyId]);
   return rows.length;
 }
 
@@ -402,7 +408,7 @@ export const MASTER_TABLES = {
   category: {
     table: 'ISSUE_CATEGORY', id: 'Category_ID', label: 'หมวดหมู่',
     cols: { name: 'Category_Name' }, ints: [], required: ['name'],
-    refs: [['TICKET', 'Category_ID', 'ตั๋วแจ้งซ่อม'], ['KNOWLEDGE_BASE', 'Category_ID', 'ประวัติการแจ้งซ่อม']],
+    refs: [['TICKET', 'Category_ID', 'ตั๋วแจ้งซ่อม'], ['REPAIR_HISTORY', 'Category_ID', 'ประวัติการแจ้งซ่อม']],
   },
 };
 

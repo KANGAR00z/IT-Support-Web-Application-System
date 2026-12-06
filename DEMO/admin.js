@@ -13,7 +13,7 @@
           branch/department ว่างได้สำหรับตั๋วเก่า
      getDashboard({ agingDays }) -> { kpi, categories, provinces, staff, oldest, trend }  (สรุปจาก SQL)
      getUsers({ q, role, page, pageSize }) -> { users, total, page, counts }
-     getKnowledgeBase({ q, categoryId, page, pageSize, facets }) -> { articles, total, page, categories? }
+     getRepairHistory({ q, categoryId, page, pageSize, facets }) -> { records, total, page, categories? }
      deleteTicket({ ticketId })                 // Admin เท่านั้น — ยกเลิกงาน (soft delete)
      acceptTicket({ ticketId, staffUserId })   // รับงาน -> IN_PROGRESS
        -> { status:'success', assignee:'<Full_Name จาก DB>' }
@@ -46,7 +46,7 @@ const VIEWS = {
   board:     { title:'ตารางงาน IT Support (Task Board)', short:'ตารางงาน',
                sub: IS_TOUCH ? 'แตะการ์ดเพื่อดูรายละเอียด · เลือกแท็บสถานะด้านบนเพื่อสลับคอลัมน์'
                              : 'ลากการ์ดเพื่อเปลี่ยนสถานะ · คลิกการ์ดเพื่อดูรายละเอียด' },
-  kb:        { title:'ประวัติการแจ้งซ่อม', short:'ประวัติการแจ้งซ่อม', sub:'รวมประวัติและวิธีแก้ไขปัญหาจากตั๋วที่ปิดงานแล้ว' },
+  history:   { title:'ประวัติการแจ้งซ่อม', short:'ประวัติการแจ้งซ่อม', sub:'รวมประวัติและวิธีแก้ไขปัญหาจากตั๋วที่ปิดงานแล้ว' },
   users:     { title:'ผู้ใช้งาน (Users)', short:'ผู้ใช้งาน', sub:'จัดการบัญชีผู้ใช้งานและสิทธิ์การเข้าถึงระบบทั้งหมด' },
   master:    { title:'ข้อมูลหลัก (Master Data)', short:'ข้อมูลหลัก', sub:'พื้นที่ · สาขา · ส่วน · หมวดหมู่ปัญหา ที่ใช้ในฟอร์มแจ้งซ่อม' },
   settings:  { title:'ตั้งค่า (Settings)', short:'ตั้งค่า', sub:'เกี่ยวกับฉันและค่าตั้งต้นของแดชบอร์ด' },
@@ -67,6 +67,7 @@ const roleOf = (r) => {
 const SEQ = ['--seq-1','--seq-2','--seq-3','--seq-4'];   // ramp 4 ขั้นของแผนที่ (0 ตั๋วใช้ --seq-0)
 const NO_PROV = 'ไม่ระบุพื้นที่';
 const DAY_MS = 86400000;
+const PURGE_CONFIRM_TEXT = 'ล้างตั๋วทั้งหมด';   // คำยืนยันก่อนล้างข้อมูลตั๋วทั้งหมด (ต้องตรงกับ gas/Entities.gs)
 
 // พื้นหลังกับตัวอักษรต้องเป็นสีเดียวกัน (เฉด 100 คู่กับ 700) เหมือนอีกสามหมวด
 // พื้นส้ม + ตัวอักษรแดง อ่านเหมือนใส่ผิดมากกว่าตั้งใจเน้น
@@ -109,16 +110,16 @@ let usersCounts = { all: 0, admin: 0, it: 0, staff: 0 };   // ยอด KPI ข�
 let usersLoaded = false;
 let userSearch = '';
 let userRoleFilter = 'all';
-// โมดูล Knowledge Base — โหลดแบบ lazy เหมือนกัน
-const KB_PAGE = 20;
-let kbArticles = [];          // ประวัติในหน้าที่แสดงอยู่
-let kbPage = 1;
-let kbTotal = 0;
-let kbCats = null;            // ชิพหมวดหมู่ [{ id, name, n }] — null = ขอใหม่พร้อมหน้าถัดไป (facets)
-let kbLoaded = false;
-let kbSearch = '';
-let kbCatFilter = 'all';      // 'all' | 'none' (ไม่มีหมวด) | Category_ID (string)
-let pendingKbEditId = null;   // KB_ID ที่กำลังแก้ไขใน kbEditModal
+// โมดูล REPAIR_HISTORY — โหลดแบบ lazy เหมือนกัน
+const HISTORY_PAGE = 20;
+let historyRecords = [];         // ประวัติในหน้าที่แสดงอยู่
+let historyPage = 1;
+let historyTotal = 0;
+let historyCats = null;          // ชิพหมวดหมู่ [{ id, name, n }] — null = ขอใหม่พร้อมหน้าถัดไป (facets)
+let historyLoaded = false;
+let historySearch = '';
+let historyCatFilter = 'all';    // 'all' | 'none' (ไม่มีหมวด) | Category_ID (string)
+let pendingHistoryEditId = null; // History_ID ที่กำลังแก้ไขใน historyEditModal
 // ticketId ที่รอกรอกวิธีแก้ไขใน closeModal ก่อนปิดงานจริง (ดู requestClose/finishClose)
 let pendingCloseId = null;
 // ---------- Settings ----------
@@ -167,8 +168,8 @@ function getAdminLiffId() {
    โหลดหน้าไหนไม่สำเร็จ = ซ่อนเนื้อหาหน้านั้นทั้งหมด (รวมข้อมูลเก่า/แคช) แล้วโชว์ไอคอน + สาเหตุ + คำแนะนำ
    (ftErrorState ใน common.js) — ข้อมูลเก่าที่ค้างจออาจทำให้เข้าใจผิดว่าเป็นปัจจุบัน
    ข้อความดิบพับไว้ใต้ "รายละเอียดสำหรับผู้ดูแลระบบ" — ในแอป LINE เปิด DevTools ไม่ได้ นี่คือทางเดียวที่จะรู้สาเหตุ */
-const VIEW_ERR_BOX = { board: 'viewBoard', dashboard: 'viewDashboard', users: 'viewUsers', kb: 'viewKB', master: 'viewMaster' };
-const ERR_EL = { board: 'boardError', dashboard: 'dashError', users: 'usersError', kb: 'kbError', master: 'masterError' };
+const VIEW_ERR_BOX = { board: 'viewBoard', dashboard: 'viewDashboard', users: 'viewUsers', history: 'viewHistory', master: 'viewMaster' };
+const ERR_EL = { board: 'boardError', dashboard: 'dashError', users: 'usersError', history: 'historyError', master: 'masterError' };
 const viewErr = {};   // view -> Error ล่าสุดที่ยังไม่หาย (ใช้ตอนกลับมาออนไลน์ / สลับกลับมาหน้านี้)
 
 function showViewError(view, e, retry, opts) {
@@ -220,9 +221,9 @@ function setAuthExpired(on) {
    เก็บเฉพาะ "หน้าแรกที่ไม่ได้กรอง" ของบอร์ด และแดชบอร์ด — คือสิ่งที่เห็นตอนเปิดแอป
    ---------------------------------------------------------------------------- */
 const BOARD_CACHE_KEY = 'ft_board_v3';      // v3: บอร์ดแบ่งหน้า (v2 เก็บตั๋วทั้งหมด)
-const DASH_CACHE_KEY = 'ft_dash_v1';
+const DASH_CACHE_KEY = 'ft_dash_v2';       // v2: เพิ่มยอดรายสาขา (branches) สำหรับการคลิกซูมบนแผนที่
 const VIEW_CACHE_MAX_AGE = 24 * 3600e3;     // เกิน 1 วันถือว่าเก่าเกินกว่าจะเอามาโชว์
-try { localStorage.removeItem('ft_tickets_v2'); } catch (e) {}
+try { localStorage.removeItem('ft_tickets_v2'); localStorage.removeItem('ft_dash_v1'); } catch (e) {}
 
 // tag = สิ่งที่ต้องตรงกันถึงจะใช้ได้ (ตัวกรองของบอร์ด / เกณฑ์ค้างของแดชบอร์ด)
 function readViewCache(key, tag) {
@@ -496,7 +497,7 @@ function render() {
     list.addEventListener('drop', (e) => {
       e.preventDefault(); colEl.classList.remove('col-over');
       const id = Number(e.dataTransfer.getData('text/plain'));
-      // ปิดงานต้องผ่าน modal เสมอ (ทั้งลากและกดปุ่ม) เพื่อชวนบันทึกวิธีแก้ไขเข้า Knowledge Base
+      // ปิดงานต้องผ่าน modal เสมอ (ทั้งลากและกดปุ่ม) เพื่อชวนบันทึกวิธีแก้ไขเข้า REPAIR_HISTORY
       if (col.status === STATUS.CLOSED) requestClose(id); else moveTicket(id, col.status);
     });
     board.appendChild(colEl);
@@ -906,17 +907,17 @@ async function moveTicket(id, toStatus, resolutionText) {
       render();
     }
     afterTicketWrite();
-    // บันทึกวิธีแก้ไขเข้า Knowledge Base — เกิดขึ้นหลังปิดงานสำเร็จเท่านั้น และไม่ทำให้
+    // บันทึกวิธีแก้ไขเข้า REPAIR_HISTORY — เกิดขึ้นหลังปิดงานสำเร็จเท่านั้น และไม่ทำให้
     // การปิดงาน "ล้มเหลว" ถ้าขั้นนี้พังต่อ (คนละ resource กัน แค่แจ้งเตือนเบาๆ พอ)
     if (toStatus === STATUS.CLOSED && resolutionText) {
       try {
-        const kbRes = await callBackend('addKnowledgeArticle', { ticketId:id, resolutionText });   // ผู้บันทึกมาจาก idToken
-        if (!kbRes || kbRes.status !== 'success') throw new Error((kbRes && kbRes.message) || 'ไม่ทราบสาเหตุ');
-        kbLoaded = false;   // บังคับให้โหลดใหม่ครั้งถัดไปที่เข้าหน้าประวัติ (พร้อมยอดชิพหมวดหมู่)
-        kbCats = null;
+        const histRes = await callBackend('addRepairHistory', { ticketId:id, resolutionText });   // ผู้บันทึกมาจาก idToken
+        if (!histRes || histRes.status !== 'success') throw new Error((histRes && histRes.message) || 'ไม่ทราบสาเหตุ');
+        historyLoaded = false;   // บังคับให้โหลดใหม่ครั้งถัดไปที่เข้าหน้าประวัติ (พร้อมยอดชิพหมวดหมู่)
+        historyCats = null;
         clearPageCache();
-      } catch (kbErr) {
-        ftToast('ปิดงานสำเร็จ แต่บันทึกประวัติวิธีแก้ไขไม่สำเร็จ: ' + kbErr.message, 'error');
+      } catch (histErr) {
+        ftToast('ปิดงานสำเร็จ แต่บันทึกประวัติวิธีแก้ไขไม่สำเร็จ: ' + histErr.message, 'error');
       }
     }
   } catch (e) {
@@ -1015,7 +1016,7 @@ function openPdf(t) {
 }
 function closePdf(){ $('pdfModal').classList.add('hidden'); ftClearPdf($('pdfFrame')); }
 
-// ---------- ปิดงาน + บันทึกวิธีแก้ไข (ผูกกับ Knowledge Base) ----------
+// ---------- ปิดงาน + บันทึกวิธีแก้ไข (ผูกกับ REPAIR_HISTORY) ----------
 function requestClose(id) {
   const t = tickets.find(x => x.id === id);
   if (!t || t.status === STATUS.CLOSED) return;   // ปิดไปแล้ว ไม่ต้องถามซ้ำ
@@ -1044,6 +1045,10 @@ function finishClose(resolutionText) {
 let dashData = null;       // คำตอบล่าสุดของ getDashboard
 let dashLoaded = false;    // false = เข้าหน้าครั้งหน้าต้องโหลดใหม่ (ยังไม่สำเร็จ / มีการแก้ตั๋ว / เปลี่ยนเกณฑ์ค้าง)
 let dashSeq = 0;
+let mapSelectedProv = null;   // จังหวัดที่กำลังซูมดูรายอำเภอ/สาขา (null = ภาพรวม 7 จังหวัด)
+let mapShowDistricts = true;  // แสดงเส้นแบ่งอำเภอในภาพรวม (เปิดเป็นค่าเริ่มต้น)
+let mapAnimFrame = null;      // handle ของแอนิเมชันซูมแผนที่
+let mapCurVb = null;          // viewBox ปัจจุบัน [x, y, w, h] ใช้ไล่ระดับตอนซูมเข้า-ออก
 
 async function loadDashboard() {
   const seq = ++dashSeq;
@@ -1149,10 +1154,9 @@ function renderDashboard() {
   cats.forEach(([k, v]) => catBox.appendChild(barRow(k, v, catMax, cssVar('--st-prog'))));
 
   const provs = mergeCounts(d.provinces, r => normProv(r.province || r.office) || NO_PROV);
-  const provMax = provs.length ? provs[0][1] : 0;
-  const provBox = $('provBars'); provBox.innerHTML = '';
-  if (!provs.length) provBox.innerHTML = `<div class="text-xs" style="color:var(--ink-muted)">ยังไม่มีข้อมูล</div>`;
-  provs.forEach(([k, v]) => provBox.appendChild(barRow(k, v, provMax, cssVar('--st-prog'))));
+  // ถ้าจังหวัดที่ซูมอยู่ไม่มีในรายการแผนที่จริง ให้รีเซ็ตกลับภาพรวมกันค้าง
+  if (mapSelectedProv && !PROVINCES.some(p => p.key === mapSelectedProv)) mapSelectedProv = null;
+  renderProvPanel(provs, n, d.branches);
 
   const staff = mergeCounts(d.staff, r => r.name);
   const staffMax = staff.length ? staff[0][1] : 0;
@@ -1268,10 +1272,135 @@ function scheduleTipHide(tip) {
   tipHideTimer = setTimeout(() => tip.classList.add('hidden'), 2500);
 }
 
-// ---------- แผนที่: choropleth ขอบเขตจังหวัดจริง (ข้อมูลใน map-data.js) ----------
+// ---------- แผนที่: choropleth 7 จังหวัด + เส้นแบ่ง 77 อำเภอ + ซูมดูรายสาขา ----------
+// parse viewBox 'x y w h' เป็นอาร์เรย์ตัวเลขสำหรับคำนวณแอนิเมชันซูม
+function parseMapVb(str) {
+  return String(str || MAP_VIEWBOX).trim().split(/\s+/).map(Number);
+}
+
+// เลื่อน viewBox ของแผนที่อย่างนุ่มนวล (ปิดแอนิเมชันอัตโนมัติถ้าผู้ใช้เปิด Reduce Motion)
+function animateMapViewBox(svg, targetStr) {
+  const target = parseMapVb(targetStr);
+  if (mapAnimFrame) { cancelAnimationFrame(mapAnimFrame); mapAnimFrame = null; }
+  const reduceMotion = typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const unchanged = mapCurVb && mapCurVb.every((v, i) => Math.abs(v - target[i]) < 0.05);
+  if (!mapCurVb || reduceMotion || unchanged) {
+    mapCurVb = target;
+    svg.setAttribute('viewBox', target.map(v => v.toFixed(1)).join(' '));
+    return;
+  }
+  const from = mapCurVb.slice();
+  const t0 = performance.now();
+  const dur = 260;
+  const step = () => {
+    const t = Math.min(1, Math.max(0, (performance.now() - t0) / dur));
+    const ease = 1 - Math.pow(1 - t, 3);
+    mapCurVb = from.map((a, i) => a + (target[i] - a) * ease);
+    svg.setAttribute('viewBox', mapCurVb.map(v => v.toFixed(1)).join(' '));
+    if (t < 1) mapAnimFrame = requestAnimationFrame(step);
+    else { mapAnimFrame = null; mapCurVb = target; }
+  };
+  mapAnimFrame = requestAnimationFrame(step);
+}
+
+// ไฮไลต์เชื่อมระหว่างแผนที่กับการ์ดจัดอันดับพื้นที่ด้านขวา
+function highlightMapProv(provKey) {
+  const svg = $('provMap');
+  if (svg) {
+    svg.querySelectorAll('.map-region').forEach(el => el.classList.toggle('is-hl', !!provKey && el.dataset.prov === provKey));
+    svg.querySelectorAll('.map-prov-border').forEach(el => el.classList.toggle('is-hl', !!provKey && el.dataset.prov === provKey));
+  }
+  const box = $('provBars');
+  if (box) {
+    box.querySelectorAll('.prov-bar-row').forEach(el => el.classList.toggle('is-hl', !!provKey && el.dataset.prov === provKey));
+  }
+}
+
+// สลับซูมเข้าจังหวัดที่เลือก (หรือส่ง null เพื่อกลับภาพรวม 7 จังหวัด)
+function selectMapProv(provKey) {
+  const next = provKey && PROVINCES.some(p => p.key === provKey) ? provKey : null;
+  mapSelectedProv = mapSelectedProv === next ? null : next;
+  const tip = $('mapTip');
+  if (tip) tip.classList.add('hidden');
+  renderDashboard();
+}
+
+// ข้ามจากแผนที่แดชบอร์ดไปยังบอร์ด Kanban พร้อมกรองเฉพาะจังหวัดที่เลือก
+function jumpToBoardProvince(provKey) {
+  boardProv = provKey || 'all';
+  switchView('board');
+  applyBoardFilter();
+}
+
+// วาดการ์ดจัดอันดับพื้นที่ด้านขวา (ภาพรวม = จัดอันดับ 7 จังหวัด · ซูม = แยกตามสาขาในจังหวัดนั้น)
+function renderProvPanel(provs, total, branchRows) {
+  const titleEl = $('provCardTitle'), subEl = $('provCardSub'), box = $('provBars'), foot = $('provCardFoot');
+  if (!box) return;
+  box.innerHTML = '';
+
+  if (!mapSelectedProv) {
+    if (titleEl) titleEl.innerText = 'จัดอันดับพื้นที่';
+    if (subEl) subEl.innerText = 'ตามจำนวนตั๋วสะสม · คลิกจังหวัดเพื่อซูม';
+    if (!provs.length) {
+      box.innerHTML = `<div class="text-xs" style="color:var(--ink-muted)">ยังไม่มีข้อมูล</div>`;
+    } else {
+      const provMax = provs[0][1];
+      provs.forEach(([k, v]) => {
+        const isMappable = PROVINCES.some(p => p.key === k);
+        const row = barRow(k, v, provMax, cssVar('--st-prog'));
+        if (isMappable) {
+          row.classList.add('prov-bar-row');
+          row.dataset.prov = k;
+          row.tabIndex = 0;
+          row.setAttribute('role', 'button');
+          row.setAttribute('aria-label', `ซูมดูอำเภอและสาขาในจังหวัด${k} (${v} ตั๋ว)`);
+          row.addEventListener('mouseenter', () => highlightMapProv(k));
+          row.addEventListener('mouseleave', () => highlightMapProv(null));
+          row.addEventListener('click', () => selectMapProv(k));
+          row.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectMapProv(k); }
+          });
+        }
+        box.appendChild(row);
+      });
+    }
+    if (foot) { foot.classList.add('hidden'); foot.innerHTML = ''; }
+    return;
+  }
+
+  const provCount = (provs.find(([k]) => k === mapSelectedProv) || [null, 0])[1];
+  const pct = total ? Math.round(provCount / total * 100) : 0;
+  if (titleEl) titleEl.innerText = 'สาขาใน จ.' + mapSelectedProv;
+  if (subEl) subEl.innerText = `ยอดตั๋วแยกตามสำนักงาน/สาขา (รวม ${provCount} ตั๋ว · ${pct}%)`;
+
+  if (Array.isArray(branchRows)) {
+    const inProv = branchRows.filter(r => normProv(r.province || r.office) === mapSelectedProv);
+    const branches = mergeCounts(inProv, r => ftShortOrg(r.branch || r.office) || 'ไม่ระบุสาขา');
+    if (!branches.length) {
+      box.innerHTML = `<div class="rounded-xl border border-dashed p-4 text-center text-xs" style="border-color:var(--line-strong);color:var(--ink-muted)">ยังไม่มีตั๋วในจังหวัด${escapeHtml(mapSelectedProv)}</div>`;
+    } else {
+      const bMax = branches[0][1];
+      branches.forEach(([label, count]) => box.appendChild(barRow(label, count, bMax, cssVar('--st-prog'))));
+    }
+  } else {
+    box.innerHTML = `<div class="rounded-xl bg-slate-50 border p-3.5 text-xs leading-relaxed" style="border-color:var(--line);color:var(--ink-muted)">ยอดรวมจังหวัด${escapeHtml(mapSelectedProv)} <b>${provCount}</b> ตั๋ว · กำลังรองรับข้อมูลแยกสาขาจากเซิร์ฟเวอร์</div>`;
+  }
+
+  if (foot) {
+    foot.classList.remove('hidden');
+    foot.innerHTML = `
+      <button type="button" id="provBoardBtn"
+              class="w-full inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 font-semibold text-xs py-2.5 px-3 min-h-[40px] transition-colors">
+        <span>ดูตั๋วของ จ.${escapeHtml(mapSelectedProv)} ในตารางงาน</span>${icon('arrow-right', 'w-3.5 h-3.5')}
+      </button>`;
+    $('provBoardBtn')?.addEventListener('click', () => jumpToBoardProvince(mapSelectedProv));
+  }
+}
+
 // provCounts = Map(จังหวัด -> ยอด) ชุดเดียวกับอันดับพื้นที่ · total = ตั๋วทั้งหมด (ใช้คิด %)
 function renderMap(provCounts, total) {
   const svg = $('provMap');
+  if (!svg) return;
   const counts = new Map(PROVINCES.map(p => [p.key, provCounts.get(p.key) || 0]));
   const max = Math.max(0, ...counts.values());
 
@@ -1283,47 +1412,199 @@ function renderMap(provCounts, total) {
     return Math.min(SEQ.length - 1, Math.floor((v - 1) / max * SEQ.length));
   };
   const fillOf = (v) => { const b = bucketOf(v); return b < 0 ? cssVar('--seq-0') : cssVar(SEQ[b]); };
-  // สีตัวอักษรเลือกจาก contrast ที่คำนวณจริง: bucket 0-1 (#86b6ef/#5598e7) ใช้ ink เข้ม
-  // (8.46:1 / 5.98:1) · bucket 2-3 (#2a78d6/#184f95) ใช้ขาว (4.42:1 / 8.10:1)
-  const inkOf = (v) => (bucketOf(v) >= 2 ? '#ffffff' : cssVar('--ink'));
+  const isDark = (v) => bucketOf(v) >= 2;
+  // สีตัวอักษรเลือกจาก contrast ที่คำนวณจริง: bucket 0-1 ใช้ ink เข้ม · bucket 2-3 ใช้ขาว
+  const inkOf = (v) => (isDark(v) ? '#ffffff' : cssVar('--ink'));
 
-  svg.setAttribute('viewBox', MAP_VIEWBOX);
-  let g = '';
-  PROVINCES.forEach(p => {
-    const v = counts.get(p.key);
-    g += `<path class="map-region" d="${p.d}" fill="${fillOf(v)}" data-prov="${p.key}" data-n="${v}"/>`;
-  });
-  // ป้ายวาดทีหลังทั้งหมด เพื่อไม่ให้จังหวัดข้างๆ ทับตัวหนังสือ
-  PROVINCES.forEach(p => {
-    const v = counts.get(p.key), ink = inkOf(v);
-    g += `<g pointer-events="none">
-      <text x="${p.cx}" y="${p.cy - 1}" text-anchor="middle" font-size="5.2" font-weight="600" fill="${ink}">${p.key}</text>
-      <text x="${p.cx}" y="${p.cy + 6}" text-anchor="middle" font-size="7" font-weight="700" fill="${ink}">${v}</text>
-    </g>`;
-  });
-  svg.innerHTML = g;
+  const selProv = mapSelectedProv ? PROVINCES.find(p => p.key === mapSelectedProv) : null;
+  const targetVb = selProv ? selProv.vb : MAP_VIEWBOX;
+  const districtsInSel = selProv ? DISTRICTS.filter(d => d.prov === selProv.key) : [];
 
-  // legend: 0 -> น้อย -> มาก
+  // อัปเดตปุ่มควบคุมชั้นข้อมูล, แถบ breadcrumb และคำอธิบายบนการ์ดแผนที่
+  const distBtn = $('mapDistrictToggle');
+  if (distBtn) {
+    const pressed = !!selProv || mapShowDistricts;
+    distBtn.setAttribute('aria-pressed', String(pressed));
+    distBtn.disabled = !!selProv;
+    distBtn.title = selProv ? 'แสดงเส้นแบ่งอำเภออัตโนมัติขณะซูมเข้าจังหวัด' : 'เปิดหรือปิดเส้นแบ่งอำเภอ';
+    distBtn.className = 'inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 min-h-[36px] text-xs font-medium transition-colors ' +
+      (selProv
+        ? 'bg-slate-100 border-slate-200 text-slate-500 cursor-default'
+        : mapShowDistricts
+          ? 'bg-brand-50 border-brand-200 text-brand-700 hover:bg-brand-100'
+          : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-50');
+  }
+  $('mapZoomReset')?.classList.toggle('hidden', !selProv);
+
+  const subEl = $('mapSub');
+  if (subEl) {
+    subEl.innerText = selProv
+      ? `จ.${selProv.key} · แสดงครบ ${districtsInSel.length} อำเภอจริง — แตะอำเภอเพื่อดูชื่อ`
+      : 'สีเข้ม = ตั๋วเยอะ · คลิกจังหวัดเพื่อซูมดูอำเภอและรายสาขา';
+  }
+
+  const crumb = $('mapBreadcrumb');
+  if (crumb) {
+    if (selProv) {
+      const sv = counts.get(selProv.key) || 0;
+      const pct = total ? Math.round(sv / total * 100) : 0;
+      crumb.classList.remove('hidden');
+      crumb.innerHTML = `
+        <div class="flex flex-wrap items-center gap-1 min-w-0">
+          <button type="button" id="mapCrumbRoot" class="font-medium text-brand-700 hover:underline inline-flex items-center gap-1">
+            ภาพรวม 7 จังหวัด
+          </button>
+          <span style="color:var(--ink-faint)">${icon('chevron-right', 'w-3.5 h-3.5')}</span>
+          <span class="font-semibold" style="color:var(--ink)">จ.${escapeHtml(selProv.key)}</span>
+          <span style="color:var(--ink-muted)">· <b>${sv}</b> ตั๋ว (${pct}%)</span>
+        </div>
+        <button type="button" id="mapCrumbBoard" class="inline-flex items-center gap-1 font-medium text-brand-700 hover:underline shrink-0">
+          ดูตั๋วในตารางงาน${icon('arrow-right', 'w-3.5 h-3.5')}
+        </button>`;
+      $('mapCrumbRoot')?.addEventListener('click', () => selectMapProv(null));
+      $('mapCrumbBoard')?.addEventListener('click', () => jumpToBoardProvince(selProv.key));
+    } else {
+      crumb.classList.add('hidden');
+      crumb.innerHTML = '';
+    }
+  }
+
+  // ซ่อนเส้นอำเภอเฉพาะตอนอยู่ภาพรวม 7 จังหวัดและผู้ใช้กดปิดไว้
+  svg.classList.toggle('map-hide-districts', !selProv && !mapShowDistricts);
+
+  // เลเยอร์ 1: พื้นที่สีรายจังหวัด
+  let provFillHtml = '';
+  PROVINCES.forEach(p => {
+    const v = counts.get(p.key), pct = total ? Math.round(v / total * 100) : 0;
+    const isSel = selProv && selProv.key === p.key;
+    const cls = 'map-region' + (selProv && !isSel ? ' is-dimmed' : '');
+    const hint = isSel ? 'กดกลับภาพรวม 7 จังหวัด' : 'กดเพื่อซูมดูอำเภอและรายสาขา';
+    provFillHtml += `<path class="${cls}" d="${p.d}" fill="${fillOf(v)}" data-prov="${p.key}" data-n="${v}" tabindex="0" role="button" aria-label="จังหวัด${p.key} ${v} ตั๋ว (${pct}%) · ${hint}"/>`;
+  });
+
+  // เลเยอร์ 2: เส้นแบ่ง 77 อำเภอจริงซ้อนด้านใน (ซูมเข้าจังหวัดแล้วชี้/แตะดูชื่ออำเภอได้)
+  let distHtml = '';
+  DISTRICTS.forEach(d => {
+    const v = counts.get(d.prov) || 0;
+    const inSel = selProv && selProv.key === d.prov;
+    const dimmed = selProv && !inSel;
+    const cls = 'map-district' + (isDark(v) ? ' is-dark' : '') + (dimmed ? ' is-dimmed' : '') + (inSel ? ' is-zoom-hit' : '');
+    const attr = inSel
+      ? ` tabindex="0" role="button" aria-label="อำเภอ${d.name} จังหวัด${d.prov}" data-dist="${d.name}"`
+      : '';
+    distHtml += `<path class="${cls}" d="${d.d}" data-prov="${d.prov}"${attr}/>`;
+  });
+
+  // เลเยอร์ 3: เส้นขอบจังหวัด (วางทับเส้นอำเภอให้เห็นขอบเขตจังหวัดชัดเจนไม่ปนกัน)
+  // จังหวัดที่ถูกเลือกวาดเส้นขอบสีน้ำเงินทีหลังสุดไม่ให้ขอบขาวของจังหวัดข้างเคียงบัง
+  const orderedProvs = selProv
+    ? PROVINCES.filter(p => p.key !== selProv.key).concat([selProv])
+    : PROVINCES;
+  let casingHtml = '', borderHtml = '';
+  orderedProvs.forEach(p => {
+    const isSel = selProv && selProv.key === p.key;
+    const dim = selProv && !isSel ? ' is-dimmed' : '';
+    casingHtml += `<path class="map-prov-casing${dim}" d="${p.d}"/>`;
+    borderHtml += `<path class="map-prov-border${dim}${isSel ? ' is-active' : ''}" d="${p.d}" data-prov="${p.key}"/>`;
+  });
+
+  // เลเยอร์ 4: ป้ายชื่อและตัวเลข (ใส่ขอบบางรอบตัวอักษรเพื่อให้อ่านชัดเมื่อพาดเส้นอำเภอ)
+  let labelHtml = '';
+  if (!selProv) {
+    PROVINCES.forEach(p => {
+      const v = counts.get(p.key), ink = inkOf(v);
+      const halo = isDark(v) ? 'rgba(24,79,149,.88)' : 'rgba(255,255,255,.92)';
+      labelHtml += `<g pointer-events="none">
+        <text x="${p.cx}" y="${p.cy - 1.2}" text-anchor="middle" font-size="6.0" font-weight="600" fill="${ink}" stroke="${halo}" stroke-width="1.6" class="map-label-halo">${p.key}</text>
+        <text x="${p.cx}" y="${p.cy + 6.4}" text-anchor="middle" font-size="8.0" font-weight="700" fill="${ink}" stroke="${halo}" stroke-width="1.6" class="map-label-halo">${v}</text>
+      </g>`;
+    });
+  } else {
+    // คำนวณขนาดตัวอักษรตามอัตราส่วนจริงของ viewBox ตอนซูม แล้วกันป้ายอำเภอเล็กที่ติดกันไม่ให้ซ้อนทับ
+    const [, , vw, vh] = parseMapVb(targetVb);
+    const rect = svg.getBoundingClientRect();
+    const scalePx = rect.width > 0 && rect.height > 0 ? Math.min(rect.width / vw, rect.height / vh) : 4.2;
+    const fontSize = Math.max(1.8, Math.min(4.8, 11.5 / scalePx));
+    const haloW = (fontSize * 0.28).toFixed(2);
+    const sv = counts.get(selProv.key) || 0;
+    const ink = inkOf(sv);
+    const halo = isDark(sv) ? 'rgba(24,79,149,.88)' : 'rgba(255,255,255,.92)';
+    const placed = [];
+    districtsInSel.forEach(d => {
+      const boxW = d.name.length * fontSize * 0.56 + fontSize * 0.4;
+      const boxH = fontSize * 1.25;
+      const x0 = d.cx - boxW / 2, x1 = d.cx + boxW / 2;
+      const y0 = d.cy - boxH / 2, y1 = d.cy + boxH / 2;
+      const collides = placed.some(b => !(x1 < b.x0 || x0 > b.x1 || y1 < b.y0 || y0 > b.y1));
+      if (collides) return;
+      placed.push({ x0, x1, y0, y1 });
+      labelHtml += `<text x="${d.cx}" y="${d.cy + fontSize * 0.35}" text-anchor="middle" font-size="${fontSize.toFixed(2)}" font-weight="600" fill="${ink}" stroke="${halo}" stroke-width="${haloW}" class="map-label-halo">${escapeHtml(d.name)}</text>`;
+    });
+  }
+
+  svg.innerHTML = `<g id="mapProvFills">${provFillHtml}</g>` +
+    `<g id="mapDistricts">${distHtml}</g>` +
+    `<g id="mapProvCasings">${casingHtml}</g>` +
+    `<g id="mapProvBorders">${borderHtml}</g>` +
+    `<g id="mapLabels" pointer-events="none">${labelHtml}</g>`;
+  animateMapViewBox(svg, targetVb);
+
+  // legend: ช่วงสี 0..สูงสุด + ตัวอย่างเส้นขอบจังหวัด/เส้นแบ่งอำเภอ
   $('mapLegend').innerHTML = `<span>0</span>` +
     `<span style="width:16px;height:10px;border-radius:2px;background:${cssVar('--seq-0')};display:inline-block;border:1px solid var(--grid)"></span>` +
     SEQ.map(s => `<span style="width:16px;height:10px;border-radius:2px;background:${cssVar(s)};display:inline-block"></span>`).join('') +
-    `<span>มาก (สูงสุด ${max})</span>`;
+    `<span>มาก (สูงสุด ${max})</span>` +
+    `<span class="inline-flex items-center gap-1 ml-2 pl-2 border-l" style="border-color:var(--line)">` +
+      `<span style="width:14px;height:0;border-top:2.5px solid #475569;display:inline-block"></span>จังหวัด` +
+    `</span>` +
+    `<span class="inline-flex items-center gap-1 ml-1">` +
+      `<span style="width:14px;height:0;border-top:1px solid #94a3b8;display:inline-block"></span>อำเภอ` +
+    `</span>`;
+
+  const attrEl = $('mapAttribution');
+  if (attrEl && typeof MAP_ATTRIBUTION !== 'undefined' && MAP_ATTRIBUTION) {
+    attrEl.textContent = MAP_ATTRIBUTION.label;
+    attrEl.href = MAP_ATTRIBUTION.url;
+  }
 
   const tip = $('mapTip');
+  const showTip = (html, el, clientX, clientY) => {
+    tip.innerHTML = html;
+    tip.classList.remove('hidden');
+    const stage = svg.parentElement.getBoundingClientRect();
+    let cx = clientX, cy = clientY;
+    if (cx == null || cy == null) {
+      const b = el.getBoundingClientRect();
+      cx = b.left + b.width / 2;
+      cy = b.top + b.height * 0.35;
+    }
+    tip.style.left = Math.max(70, Math.min(stage.width - 70, cx - stage.left)) + 'px';
+    tip.style.top = Math.max(28, cy - stage.top) + 'px';
+  };
+
   svg.querySelectorAll('.map-region').forEach(el => {
-    const showAt = (clientX, clientY) => {
-      const n = +el.dataset.n, pct = total ? Math.round(n / total * 100) : 0;
-      tip.innerHTML = `${escapeHtml(el.dataset.prov)} · <b>${n}</b> ตั๋ว (${pct}%)`;
-      tip.classList.remove('hidden');
-      const box = svg.parentElement.getBoundingClientRect();
-      // clamp เหมือนกราฟเส้น — จังหวัดริมซ้าย/ขวาไม่งั้นป้ายล้นการ์ด
-      tip.style.left = Math.max(60, Math.min(box.width - 60, clientX - box.left)) + 'px';
-      tip.style.top  = (clientY - box.top) + 'px';
-    };
-    el.addEventListener('mousemove', (e) => showAt(e.clientX, e.clientY));
+    const prov = el.dataset.prov, n = +el.dataset.n;
+    const pct = total ? Math.round(n / total * 100) : 0;
+    const msg = `จ.${escapeHtml(prov)} · <b>${n}</b> ตั๋ว (${pct}%) · ${selProv && selProv.key === prov ? 'คลิกกลับภาพรวม' : 'คลิกเพื่อซูม'}`;
+    el.addEventListener('mouseenter', () => highlightMapProv(prov));
+    el.addEventListener('mousemove', (e) => { highlightMapProv(prov); showTip(msg, el, e.clientX, e.clientY); });
+    el.addEventListener('mouseleave', () => { highlightMapProv(null); tip.classList.add('hidden'); });
+    el.addEventListener('focus', () => { highlightMapProv(prov); showTip(msg, el); });
+    el.addEventListener('blur', () => { highlightMapProv(null); tip.classList.add('hidden'); });
+    el.addEventListener('click', () => selectMapProv(prov));
+    el.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectMapProv(prov); }
+    });
+  });
+
+  svg.querySelectorAll('.map-district.is-zoom-hit').forEach(el => {
+    const dName = el.dataset.dist, prov = el.dataset.prov;
+    const msg = `อ.${escapeHtml(dName)} · จ.${escapeHtml(prov)}`;
+    el.addEventListener('mousemove', (e) => showTip(msg, el, e.clientX, e.clientY));
     el.addEventListener('mouseleave', () => tip.classList.add('hidden'));
-    // จอสัมผัส: แตะจังหวัดแล้วโชว์ป้าย (ไม่มี hover ให้ใช้)
-    el.addEventListener('click', (e) => { showAt(e.clientX, e.clientY); scheduleTipHide(tip); });
+    el.addEventListener('focus', () => showTip(msg, el));
+    el.addEventListener('blur', () => tip.classList.add('hidden'));
+    el.addEventListener('click', (e) => { showTip(msg, el, e.clientX, e.clientY); scheduleTipHide(tip); });
   });
 }
 
@@ -1498,90 +1779,90 @@ async function changeRole(userId, newRole) {
 }
 
 /* =============================================================================
-   Knowledge Base — บทความถูกสร้างอัตโนมัติตอนปิดงานพร้อมกรอกวิธีแก้ไข (ดู moveTicket)
+   Repair History (ประวัติการแจ้งซ่อมและวิธีแก้ไข) — บันทึกอัตโนมัติตอนปิดงาน (ดู moveTicket)
    ============================================================================= */
 
-function normalizeKb(a) {
+function normalizeHistory(r) {
   return {
-    id: a.id,
-    ticketId: a.ticketId,
-    ticketCode: a.ticketCode || ('TK-' + a.ticketId),
-    category: cleanCategory(a.category || '') || 'ไม่ระบุ',
-    detail: a.detail || '',
-    resolution: a.resolution || '',
-    pdfUrl: a.pdfUrl || '',
-    author: a.author || 'ไม่ทราบผู้บันทึก',
-    createdAt: a.createdAt || null,
+    id: r.id,
+    ticketId: r.ticketId,
+    ticketCode: r.ticketCode || ('TK-' + r.ticketId),
+    category: cleanCategory(r.category || '') || 'ไม่ระบุ',
+    detail: r.detail || '',
+    resolution: r.resolution || '',
+    pdfUrl: r.pdfUrl || '',
+    author: r.author || 'ไม่ทราบผู้บันทึก',
+    createdAt: r.createdAt || null,
   };
 }
 
-const kbParams = (page) => ({
-  q: kbSearch.trim(),
-  categoryId: kbCatFilter === 'all' ? 0 : kbCatFilter === 'none' ? 'none' : Number(kbCatFilter),
-  page, pageSize: KB_PAGE,
-  facets: !kbCats,   // ยอดต่อหมวดของชิพ ขอเฉพาะตอนยังไม่มี/ข้อมูลเปลี่ยน
+const historyParams = (page) => ({
+  q: historySearch.trim(),
+  categoryId: historyCatFilter === 'all' ? 0 : historyCatFilter === 'none' ? 'none' : Number(historyCatFilter),
+  page, pageSize: HISTORY_PAGE,
+  facets: !historyCats,   // ยอดต่อหมวดของชิพ ขอเฉพาะตอนยังไม่มี/ข้อมูลเปลี่ยน
 });
 
-let kbSeq = 0;
+let historySeq = 0;
 
 // page ไม่ระบุ = หน้าปัจจุบัน (โหลดใหม่)
-async function loadKB(page) {
-  const seq = ++kbSeq;
-  const params = kbParams(page || kbPage);
-  if (!kbLoaded) $('kbList').innerHTML = ftSkeleton('card', 3);
-  else setBusy($('kbList'), true);
+async function loadHistory(page) {
+  const seq = ++historySeq;
+  const params = historyParams(page || historyPage);
+  if (!historyLoaded) $('historyList').innerHTML = ftSkeleton('card', 3);
+  else setBusy($('historyList'), true);
   if ((await liffReady) === false) return;   // ดูคอมเมนต์ที่ liffReady
   let res;
   try {
-    res = await fetchPage('getKnowledgeBase', params);
-    if (seq !== kbSeq) return;
+    res = await fetchPage('getRepairHistory', params);
+    if (seq !== historySeq) return;
   } catch (e) {
-    if (seq !== kbSeq) return;
-    setBusy($('kbList'), false);
-    showViewError('kb', e, () => loadKB());
+    if (seq !== historySeq) return;
+    setBusy($('historyList'), false);
+    showViewError('history', e, () => loadHistory());
     return;
   }
-  clearViewError('kb');
-  kbArticles = (res.articles || []).map(normalizeKb);
-  kbTotal = Number(res.total) || 0;
-  kbPage = Number(res.page) || 1;
+  clearViewError('history');
+  historyRecords = (res.records || res.articles || []).map(normalizeHistory);
+  historyTotal = Number(res.total) || 0;
+  historyPage = Number(res.page) || 1;
   if (res.categories) {
-    kbCats = res.categories.map(c => ({ id: c.id, name: cleanCategory(c.name || '') || 'ไม่ระบุ', n: Number(c.n) || 0 }));
+    historyCats = res.categories.map(c => ({ id: c.id, name: cleanCategory(c.name || '') || 'ไม่ระบุ', n: Number(c.n) || 0 }));
   }
-  kbLoaded = true;
-  setBusy($('kbList'), false);
-  renderKB();
-  if (kbPage * KB_PAGE < kbTotal) prefetchPage('getKnowledgeBase', kbParams(kbPage + 1));
+  historyLoaded = true;
+  setBusy($('historyList'), false);
+  renderHistory();
+  if (historyPage * HISTORY_PAGE < historyTotal) prefetchPage('getRepairHistory', historyParams(historyPage + 1));
 }
 
-function renderKB() {
+function renderHistory() {
 
   // ชิพหมวดหมู่ + ยอดของประวัติทั้งหมด (จาก server) — หมวดที่ไม่มี id = ไม่มีหมวด ('none')
-  const cats = kbCats || [];
+  const cats = historyCats || [];
   const grand = cats.reduce((s, c) => s + c.n, 0);
   const chips = [['all', 'ทั้งหมด', grand], ...cats.map(c => [c.id == null ? 'none' : String(c.id), c.name, c.n])];
-  $('kbCatChips').innerHTML = chips.map(([key, label, n]) => {
-    const active = kbCatFilter === key;
+  $('historyCatChips').innerHTML = chips.map(([key, label, n]) => {
+    const active = historyCatFilter === key;
     return `<button data-cat="${escapeHtml(key)}" class="px-2.5 py-1 rounded-full border transition-colors ${
       active ? 'bg-brand-600 text-white border-brand-600' : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
     }">${escapeHtml(label)} <span class="tabular-nums ${active ? 'opacity-90' : 'text-slate-500'}">${n}</span></button>`;
   }).join('');
-  $('kbCatChips').querySelectorAll('button').forEach(b =>
+  $('historyCatChips').querySelectorAll('button').forEach(b =>
     b.addEventListener('click', () => {
-      if (kbCatFilter === b.dataset.cat) return;
-      kbCatFilter = b.dataset.cat;
-      renderKB();   // ชิพที่เลือกเปลี่ยนสีทันที ไม่ต้องรอข้อมูล
-      loadKB(1);
+      if (historyCatFilter === b.dataset.cat) return;
+      historyCatFilter = b.dataset.cat;
+      renderHistory();   // ชิพที่เลือกเปลี่ยนสีทันที ไม่ต้องรอข้อมูล
+      loadHistory(1);
     }));
 
   // server กรอง/เรียง (ใหม่สุดก่อน) มาให้แล้ว
-  const list = kbArticles;
-  const box = $('kbList');
+  const list = historyRecords;
+  const box = $('historyList');
   box.innerHTML = '';
   // แยก "ยังไม่มีประวัติเลย" ออกจาก "กรองแล้วไม่เจอ" — ไม่งั้นผู้ใช้นึกว่าข้อมูลหาย
-  $('kbEmpty').classList.toggle('hidden', !(kbCats && grand === 0));
-  $('kbNoMatch').classList.toggle('hidden', list.length > 0 || !(grand > 0));
-  renderPager($('kbPager'), { page: kbPage, total: kbTotal, size: KB_PAGE, onGo: (p) => loadKB(p) });
+  $('historyEmpty').classList.toggle('hidden', !(historyCats && grand === 0));
+  $('historyNoMatch').classList.toggle('hidden', list.length > 0 || !(grand > 0));
+  renderPager($('historyPager'), { page: historyPage, total: historyTotal, size: HISTORY_PAGE, onGo: (p) => loadHistory(p) });
 
   list.forEach(a => {
     const el = document.createElement('div');
@@ -1606,69 +1887,69 @@ function renderKB() {
     const pdfBtn = el.querySelector('[data-pdf]');
     if (pdfBtn) pdfBtn.addEventListener('click', () => openPdf({ code:a.ticketCode, pdfUrl:a.pdfUrl }));
     const editBtn = el.querySelector('[data-edit]');
-    if (editBtn) editBtn.addEventListener('click', () => openKbEdit(a));
+    if (editBtn) editBtn.addEventListener('click', () => openHistoryEdit(a));
     const delBtn = el.querySelector('[data-del]');
-    if (delBtn) delBtn.addEventListener('click', () => deleteKbArticle(a));
+    if (delBtn) delBtn.addEventListener('click', () => deleteHistoryRecord(a));
     box.appendChild(el);
   });
 }
 
-// ---------- แก้ไขบทความ KB ----------
-function openKbEdit(article) {
-  pendingKbEditId = article.id;
-  $('kbEditTicketInfo').innerText = article.ticketCode + ' — ' + (article.detail || '(ไม่มีรายละเอียด)');
-  $('kbEditResolution').value = article.resolution;
-  $('kbEditModal').classList.remove('hidden');
-  $('kbEditResolution').focus();
+// ---------- แก้ไขบันทึกประวัติการซ่อม ----------
+function openHistoryEdit(record) {
+  pendingHistoryEditId = record.id;
+  $('historyEditTicketInfo').innerText = record.ticketCode + ' — ' + (record.detail || '(ไม่มีรายละเอียด)');
+  $('historyEditResolution').value = record.resolution;
+  $('historyEditModal').classList.remove('hidden');
+  $('historyEditResolution').focus();
 }
-function cancelKbEdit() {
-  $('kbEditModal').classList.add('hidden');
-  pendingKbEditId = null;
+function cancelHistoryEdit() {
+  $('historyEditModal').classList.add('hidden');
+  pendingHistoryEditId = null;
 }
-async function saveKbEdit() {
-  const kbId = pendingKbEditId;
-  const text = $('kbEditResolution').value.trim();
-  if (!kbId) return;
+async function saveHistoryEdit() {
+  const historyId = pendingHistoryEditId;
+  const text = $('historyEditResolution').value.trim();
+  if (!historyId) return;
   if (!text) { ftToast('วิธีแก้ไขปัญหาห้ามว่าง', 'error'); return; }
 
   // optimistic update
-  const a = kbArticles.find(x => x.id === kbId);
+  const a = historyRecords.find(x => x.id === historyId);
   const prevText = a ? a.resolution : '';
   if (a) a.resolution = text;
-  cancelKbEdit();
-  renderKB();
+  cancelHistoryEdit();
+  renderHistory();
 
   try {
-    const res = await callBackend('updateKnowledgeArticle', { kbId, resolutionText: text });
+    const res = await callBackend('updateRepairHistory', { historyId, resolutionText: text });
     if (!res || res.status !== 'success') throw new Error((res && res.message) || 'อัปเดตไม่สำเร็จ');
     clearPageCache();   // หน้าที่จำไว้ (และที่โหลดรอไว้) มีข้อความเก่า
   } catch (e) {
     if (a) a.resolution = prevText;  // revert
-    renderKB();
+    renderHistory();
     ftToast('แก้ไขไม่สำเร็จ: ' + e.message, 'error');
   }
 }
 
-// ---------- ลบบทความ KB ----------
-async function deleteKbArticle(article) {
-  if (!(await ftConfirm('ตั๋วต้นฉบับจะไม่ถูกกระทบ แต่วิธีแก้ไขปัญหานี้จะหายไปถาวร', { title: `ลบประวัติ ${article.ticketCode}?`, confirmText: 'ลบ', danger: true, icon: 'trash-2' }))) return;
+// ---------- ลบบันทึกประวัติการซ่อม ----------
+async function deleteHistoryRecord(record) {
+  if (!(await ftConfirm('ตั๋วต้นฉบับจะไม่ถูกกระทบ แต่วิธีแก้ไขปัญหานี้จะหายไปถาวร', { title: `ลบประวัติ ${record.ticketCode}?`, confirmText: 'ลบ', danger: true, icon: 'trash-2' }))) return;
 
   // optimistic remove
-  const idx = kbArticles.findIndex(x => x.id === article.id);
-  const removed = idx >= 0 ? kbArticles.splice(idx, 1)[0] : null;
-  renderKB();
+  const idx = historyRecords.findIndex(x => x.id === record.id);
+  const removed = idx >= 0 ? historyRecords.splice(idx, 1)[0] : null;
+  renderHistory();
 
   try {
-    const res = await callBackend('deleteKnowledgeArticle', { kbId: article.id });
+    const res = await callBackend('deleteRepairHistory', { historyId: record.id });
     if (!res || res.status !== 'success') throw new Error((res && res.message) || 'ลบไม่สำเร็จ');
     clearPageCache();
     // โหลดหน้านี้ใหม่: เติมช่องที่ว่างด้วยรายการจากหน้าถัดไป + ยอดชิพ/จำนวนหน้าใหม่
     // (ลบใบสุดท้ายของหน้าสุดท้าย server จะส่งหน้าก่อนหน้ามาแทนเอง)
-    kbCats = null;
-    loadKB();
+    historyCats = null;
+    loadHistory();
   } catch (e) {
-    if (removed && idx >= 0) kbArticles.splice(idx, 0, removed);  // revert
-    renderKB();
+    if (removed && idx >= 0) historyRecords.splice(idx, 0, removed);  // revert
+    renderHistory();
     ftToast('ลบไม่สำเร็จ: ' + e.message, 'error');
   }
 }
@@ -1963,6 +2244,100 @@ function renderSettings() {
   `;
   $('settingsCopyIdBtn').addEventListener('click', () => ftCopy(currentStaffId, ' LINE User ID '));
   $('settingsLogoutBtn').addEventListener('click', doLogout);
+  // การ์ดล้างข้อมูลตั๋วแสดงเฉพาะบัญชีแอดมิน (Admin) เท่านั้น
+  $('settingsDangerCard')?.classList.toggle('hidden', !isAdminUser());
+}
+
+// ---------- ล้างข้อมูลตั๋วทั้งหมด (Settings -> Admin เท่านั้น) ----------
+let purgeRunning = false;
+
+function syncPurgeBtn() {
+  const input = $('purgeConfirmInput');
+  const btn = $('purgeConfirmBtn');
+  if (!input || !btn) return;
+  btn.disabled = purgeRunning || input.value.trim() !== PURGE_CONFIRM_TEXT;
+}
+
+function openPurgeModal() {
+  if (!isAdminUser()) { ftToast('เฉพาะแอดมินเท่านั้นที่ล้างข้อมูลตั๋วได้', 'error'); return; }
+  const input = $('purgeConfirmInput');
+  const err = $('purgeFormError');
+  if (input) { input.value = ''; input.disabled = false; }
+  if (err) { err.textContent = ''; err.classList.add('hidden'); }
+  syncPurgeBtn();
+  $('purgeModal')?.classList.remove('hidden');
+  input?.focus();
+}
+
+function closePurgeModal() {
+  if (purgeRunning) return;   // กันปิดหน้าต่างระหว่างรอ GAS ลบไฟล์และฐานข้อมูล
+  $('purgeModal')?.classList.add('hidden');
+}
+
+async function executePurgeTickets() {
+  if (purgeRunning || !isAdminUser()) return;
+  const input = $('purgeConfirmInput');
+  const btn = $('purgeConfirmBtn');
+  const cancelBtn = $('purgeCancelBtn');
+  const errEl = $('purgeFormError');
+  const phrase = input ? input.value.trim() : '';
+  if (phrase !== PURGE_CONFIRM_TEXT) {
+    if (errEl) { errEl.textContent = `กรุณาพิมพ์คำว่า "${PURGE_CONFIRM_TEXT}" ให้ถูกต้อง`; errEl.classList.remove('hidden'); }
+    return;
+  }
+
+  purgeRunning = true;
+  if (errEl) { errEl.textContent = ''; errEl.classList.add('hidden'); }
+  if (input) input.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = true;
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = icon('loader-circle', 'w-4 h-4 animate-spin') + 'กำลังล้างข้อมูล...';
+  }
+
+  try {
+    // บังคับใช้ LINE ID Token จริง (purgeAllTickets อยู่ที่ GAS เสมอ และต้องการการยืนยันตัวตนสดจาก LINE)
+    const res = await ftCallBackend('purgeAllTickets', { confirmText: phrase }, null, { forceLineToken: true, noRelogin: true });
+    if (!res || res.status !== 'success') throw new Error((res && res.message) || 'ล้างข้อมูลไม่สำเร็จ');
+
+    // ล้างแคชทั้งหมดในเครื่องเพื่อให้ทุกหน้าแสดงค่า 0 และเริ่มตั๋วใหม่ทันที
+    clearViewCaches();
+    clearPageCache();
+    boardLoaded = false; dashLoaded = false; historyLoaded = false; usersLoaded = false;
+    boardCols = null; tickets = []; dashData = null; historyRecords = []; historyCats = null;
+    closeTicket();
+
+    purgeRunning = false;
+    if (input) input.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (btn) btn.innerHTML = origHtml;
+    closePurgeModal();
+
+    const lines = [
+      `• ลบตั๋วในฐานข้อมูล: ${Number(res.ticketsDeleted) || 0} รายการ (รีเซ็ตเลขเริ่มที่ TK-1)`,
+      `• ลบประวัติการซ่อม (REPAIR_HISTORY): ${Number(res.historyDeleted) || 0} รายการ`,
+      `• ลบไฟล์ใน Supabase Storage: ${Number(res.storageDeleted) || 0} ไฟล์`,
+      `• ย้ายไฟล์ใน Google Drive ลงถังขยะ: ${Number(res.driveTrashed) || 0} ไฟล์`,
+    ];
+    if (res.warnings && res.warnings.length) {
+      lines.push('', 'คำเตือนเพิ่มเติม:', ...res.warnings.map(w => '- ' + w));
+    }
+    await ftAlert(lines.join('\n'), { title: 'ล้างข้อมูลตั๋วทั้งหมดแล้ว', confirmText: 'รับทราบ', icon: 'circle-check' });
+  } catch (e) {
+    const msg = isAuthError(e)
+      ? 'คำสั่งนี้ต้องใช้เซสชัน LINE ที่ยังไม่หมดอายุ — กรุณากด "เข้าสู่ระบบใหม่" ที่แถบแจ้งเตือนด้านบน แล้วลองอีกครั้ง'
+      : ((e && e.message) || 'ล้างข้อมูลไม่สำเร็จ');
+    if (isAuthError(e)) setAuthExpired(true);
+    if (errEl) { errEl.textContent = msg; errEl.classList.remove('hidden'); }
+    ftToast(msg, 'error');
+  } finally {
+    purgeRunning = false;
+    if (input) input.disabled = false;
+    if (cancelBtn) cancelBtn.disabled = false;
+    if (btn) btn.innerHTML = origHtml;
+    syncPurgeBtn();
+  }
 }
 
 // ล้างข้อมูลตัวตน บัตรผ่าน 8 ชม. และแคชทุกหน้าบนเครื่อง (ใช้ร่วมกันทั้งตอน Logout และสลับบัญชี)
@@ -1980,22 +2355,22 @@ function clearLocalAuthState() {
   clearPageCache();
   // รีเซ็ตสถานะในหน่วยความจำทั้งหมดและยกเลิกคำขอที่อาจค้างอยู่
   authCheckSeq++;
-  boardSeq++; dashSeq++; usersSeq++; kbSeq++;
+  boardSeq++; dashSeq++; usersSeq++; historySeq++;
   authAuthorized = false;
   currentStaff = '';
   currentStaffId = '';
   staffPicUrl = '';
   staffProfile = null;
   liffError = '';
-  boardLoaded = false; dashLoaded = false; usersLoaded = false; kbLoaded = false; masterLoaded = false;
+  boardLoaded = false; dashLoaded = false; usersLoaded = false; historyLoaded = false; masterLoaded = false;
   boardCols = null; tickets = []; boardCats = [];
-  dashData = null; users = []; kbArticles = []; kbCats = null;
+  dashData = null; users = []; historyRecords = []; historyCats = null;
   masterData = emptyMaster();
   Object.keys(viewErr).forEach(k => clearViewError(k));
   setStale('board', false);
   setStale('dashboard', false);
   setAuthExpired(false);
-  closeTicket(); closePdf(); cancelClose(); cancelKbEdit(); closeMasterModal();
+  closeTicket(); closePdf(); cancelClose(); cancelHistoryEdit(); closeMasterModal(); closePurgeModal();
   setStaffUI();
   applyRoleUI();
 }
@@ -2008,7 +2383,7 @@ function lockShellForbidden(reason, kind) {
   authAuthorized = false;
   staffProfile = null;
   try { localStorage.removeItem(PROFILE_KEY); } catch (e) {}
-  closeTicket(); closePdf(); cancelClose(); cancelKbEdit(); closeMasterModal();
+  closeTicket(); closePdf(); cancelClose(); cancelHistoryEdit(); closeMasterModal(); closePurgeModal();
   setAuthGateState('forbidden', { reason, kind: kind || 'forbidden' });
 }
 
@@ -2239,19 +2614,21 @@ const roleKnownNotAdmin = () => !!staffProfile && !isAdminUser();
 function applyRoleUI() {
   const hide = roleKnownNotAdmin();
   document.querySelectorAll('.nav-item[data-view="users"]').forEach(a => a.classList.toggle('hidden', hide));
+  $('settingsDangerCard')?.classList.toggle('hidden', !isAdminUser());
   // #tabBar ใช้ flex + flex-1 ทำให้ปุ่มที่เหลือกระจายความกว้างเท่ากันอัตโนมัติเมื่อซ่อนเมนูผู้ใช้งาน (ไม่ต้องสลับ grid-cols)
   // สลับกลับบอร์ดเฉพาะตอนผ่านสิทธิ์และเปิดคอนโซลแล้วเท่านั้น เพื่อไม่ให้ยิงโหลดบอร์ดก่อนผ่าน Auth Gate
   if (authAuthorized && hide && currentView === 'users') switchView('board');
 }
 
 function switchView(v) {
+  if (v === 'kb') v = 'history';   // รองรับค่าที่เบราว์เซอร์เคยจำไว้ก่อนเปลี่ยนชื่อ view -> history
   if (!VIEWS[v]) v = 'board';   // กันค่าเพี้ยนใน localStorage (เช่นจากเวอร์ชันอนาคต) ทำหน้า crash
   if (v === 'users' && roleKnownNotAdmin()) v = 'board';   // จำหน้าผู้ใช้งานไว้ตอนยังเป็นแอดมิน
   currentView = v;
   $('viewBoard').classList.toggle('hidden', v !== 'board');
   $('boardTools').classList.toggle('hidden', v !== 'board');   // แถบกรองอยู่นอก #viewBoard ต้องซ่อนเอง
   $('viewDashboard').classList.toggle('hidden', v !== 'dashboard');
-  $('viewKB').classList.toggle('hidden', v !== 'kb');
+  $('viewHistory').classList.toggle('hidden', v !== 'history');
   $('viewUsers').classList.toggle('hidden', v !== 'users');
   $('viewMaster').classList.toggle('hidden', v !== 'master');
   $('viewSettings').classList.toggle('hidden', v !== 'settings');
@@ -2264,7 +2641,7 @@ function switchView(v) {
   // ทุกหน้าโหลดครั้งแรกตอนเข้าหน้า (เปิดแอปแล้วไม่ต้องรอโหลดของหน้าที่ยังไม่ได้ดู)
   if (v === 'board')     { if (!boardLoaded) loadBoard(); }
   if (v === 'dashboard') { renderDashboard(); if (!dashLoaded) loadDashboard(); }   // วาดใหม่ตอนแสดงเสมอ ให้ขนาด svg ถูก
-  if (v === 'kb')        { kbLoaded    ? renderKB()    : loadKB(); }
+  if (v === 'history')   { historyLoaded ? renderHistory() : loadHistory(); }
   if (v === 'users')     { usersLoaded ? renderUsers() : loadUsers(); }
   if (v === 'master')    { masterLoaded ? renderMaster() : loadMaster(); }
   if (v === 'settings')  renderSettings();
@@ -2279,7 +2656,7 @@ $('logoutBtn')?.addEventListener('click', doLogout);
 function reloadView(v) {
   clearPageCache();
   if (v === 'users')     return loadUsers();
-  if (v === 'kb')        { kbCats = null; return loadKB(); }
+  if (v === 'history')   { historyCats = null; return loadHistory(); }
   if (v === 'master')    return loadMaster();
   if (v === 'dashboard') return loadDashboard();
   if (v === 'settings')  return loadMyProfile();
@@ -2298,11 +2675,24 @@ $('pdfOpen').addEventListener('click', (e) => ftOpenExternalLink(e, $('pdfOpen')
 $('pdfClose').addEventListener('click', closePdf);
 $('tdClose').addEventListener('click', closeTicket);
 $('ticketDrawer').addEventListener('click', (e) => { if (e.target === $('ticketDrawer')) closeTicket(); });
-// Esc ปิดแผง — ยกเว้นมี modal ซ้อนอยู่ข้างบน (ปิดงาน/PDF) ให้ตัวบนปิดก่อน
+// Esc ปิดแผง — ยกเว้นมี modal ซ้อนอยู่ข้างบน (ปิดงาน/PDF) ให้ตัวบนปิดก่อน · ในแดชบอร์ดออกจากการซูมจังหวัด
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && drawerId != null &&
-      $('closeModal').classList.contains('hidden') && $('pdfModal').classList.contains('hidden')) closeTicket();
+  if (e.key !== 'Escape') return;
+  if (drawerId != null && $('closeModal').classList.contains('hidden') && $('pdfModal').classList.contains('hidden')) {
+    return closeTicket();
+  }
+  if (currentView === 'dashboard' && mapSelectedProv && drawerId == null &&
+      $('closeModal').classList.contains('hidden') && $('pdfModal').classList.contains('hidden') &&
+      $('purgeModal')?.classList.contains('hidden') !== false && $('masterModal')?.classList.contains('hidden') !== false) {
+    selectMapProv(null);
+  }
 });
+$('mapDistrictToggle')?.addEventListener('click', () => {
+  if (mapSelectedProv) return;
+  mapShowDistricts = !mapShowDistricts;
+  renderDashboard();
+});
+$('mapZoomReset')?.addEventListener('click', () => selectMapProv(null));
 $('pdfModal').addEventListener('click', (e) => { if (e.target === $('pdfModal')) closePdf(); });
 // ค้นที่ DB — รอพิมพ์จบก่อนค่อยยิง (ไม่ยิงทุกตัวอักษร) แล้วกลับไปหน้า 1
 function debounced(fn, ms) {
@@ -2314,18 +2704,18 @@ $('userSearch').addEventListener('input', debounced((e) => {
   userSearch = e.target.value;
   loadUsers(1);
 }, 400));
-$('kbSearchInput').addEventListener('input', debounced((e) => {
-  if (e.target.value.trim() === kbSearch.trim()) return;
-  kbSearch = e.target.value;
-  loadKB(1);
+$('historySearchInput').addEventListener('input', debounced((e) => {
+  if (e.target.value.trim() === historySearch.trim()) return;
+  historySearch = e.target.value;
+  loadHistory(1);
 }, 400));
 $('closeCancelBtn').addEventListener('click', cancelClose);
 $('closeSkipBtn').addEventListener('click', () => finishClose(''));
 $('closeConfirmBtn').addEventListener('click', () => finishClose($('closeResolution').value.trim()));
 $('closeModal').addEventListener('click', (e) => { if (e.target === $('closeModal')) cancelClose(); });
-$('kbEditCancelBtn').addEventListener('click', cancelKbEdit);
-$('kbEditSaveBtn').addEventListener('click', saveKbEdit);
-$('kbEditModal').addEventListener('click', (e) => { if (e.target === $('kbEditModal')) cancelKbEdit(); });
+$('historyEditCancelBtn').addEventListener('click', cancelHistoryEdit);
+$('historyEditSaveBtn').addEventListener('click', saveHistoryEdit);
+$('historyEditModal').addEventListener('click', (e) => { if (e.target === $('historyEditModal')) cancelHistoryEdit(); });
 document.querySelectorAll('.master-tab').forEach(b =>
   b.addEventListener('click', () => { masterTab = b.dataset.tab; renderMaster(); }));
 $('masterAddBtn').addEventListener('click', () => {
@@ -2336,6 +2726,12 @@ $('masterCancelBtn').addEventListener('click', closeMasterModal);
 $('masterSaveBtn').addEventListener('click', saveMaster);
 $('masterName').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveMaster(); });
 $('masterModal').addEventListener('click', (e) => { if (e.target === $('masterModal')) closeMasterModal(); });
+$('purgeTicketsBtn')?.addEventListener('click', openPurgeModal);
+$('purgeCancelBtn')?.addEventListener('click', closePurgeModal);
+$('purgeConfirmBtn')?.addEventListener('click', executePurgeTickets);
+$('purgeConfirmInput')?.addEventListener('input', syncPurgeBtn);
+$('purgeConfirmInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('purgeConfirmBtn').disabled) executePurgeTickets(); });
+$('purgeModal')?.addEventListener('click', (e) => { if (e.target === $('purgeModal')) closePurgeModal(); });
 
 // หมุนจอ/ย่อขยายหน้าต่าง: กราฟเส้นคำนวณ viewBox จากความกว้างจริง ต้องวาดใหม่
 // (การ์ด/ตารางเป็น CSS ล้วน ปรับเองอยู่แล้ว) — debounce กันวาดรัวตอนลากขอบหน้าต่าง

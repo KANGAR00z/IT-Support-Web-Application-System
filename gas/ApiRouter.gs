@@ -22,17 +22,18 @@ const ACL = {
   getDashboard:           ['IT', 'Admin'],
   acceptTicket:          ['IT', 'Admin'],
   updateTicketStatus:     ['IT', 'Admin'],
-  getKnowledgeBase:       ['IT', 'Admin'],
-  addKnowledgeArticle:    ['IT', 'Admin'],
-  updateKnowledgeArticle: ['IT', 'Admin'],
-  deleteKnowledgeArticle: ['IT', 'Admin'],
+  getRepairHistory:       ['IT', 'Admin'],
+  addRepairHistory:       ['IT', 'Admin'],
+  updateRepairHistory:    ['IT', 'Admin'],
+  deleteRepairHistory:    ['IT', 'Admin'],
   getMyProfile:           ['IT', 'Admin'],
   deleteTicket:           ['Admin'],
   getUsers:               ['Admin'],
   updateUserRole:         ['Admin'],
   addMasterItem:          ['Admin'],
   updateMasterItem:       ['Admin'],
-  deleteMasterItem:       ['Admin']
+  deleteMasterItem:       ['Admin'],
+  purgeAllTickets:        ['Admin']
 };
 
 function jsonOutput(obj) {
@@ -60,16 +61,17 @@ function doPost(e) {
       deleteTicket: deleteTicket,
       getUsers: getUsers,
       updateUserRole: updateUserRole,
-      getKnowledgeBase: getKnowledgeBase,
-      addKnowledgeArticle: addKnowledgeArticle,
-      updateKnowledgeArticle: updateKnowledgeArticle,
-      deleteKnowledgeArticle: deleteKnowledgeArticle,
+      getRepairHistory: getRepairHistory,
+      addRepairHistory: addRepairHistory,
+      updateRepairHistory: updateRepairHistory,
+      deleteRepairHistory: deleteRepairHistory,
       getMyProfile: getMyProfile,
       getMyTickets: getMyTickets,
       getMasterData: getMasterData,
       addMasterItem: addMasterItem,
       updateMasterItem: updateMasterItem,
-      deleteMasterItem: deleteMasterItem
+      deleteMasterItem: deleteMasterItem,
+      purgeAllTickets: purgeAllTickets
     };
     const handler = handlers[request.action];
     if (!handler) return jsonOutput(fail_('ไม่พบคำสั่ง Action: ' + request.action));

@@ -103,6 +103,15 @@ ok('getTickets removed', legacy.status === 'error' && /ไม่พบคำส�
   eq('dash staff', byName(r.staff), Object.fromEntries(Object.keys(byName(r.staff)).map(n => [n, expStaff[n]])));
   const expProv = {}; active.forEach(t => { const o = office(t.office); const key = o.prov + '|' + o.name; expProv[key] = (expProv[key] || 0) + 1; });
   eq('dash provinces', Object.fromEntries(r.provinces.map(x => [x.province + '|' + x.office, x.n]).sort()), Object.fromEntries(Object.entries(expProv).sort()));
+  // ตรวจยอดรายสาขาสำหรับหน้าแดชบอร์ดเมื่อคลิกซูมเข้าจังหวัด
+  const expBranch = {}; active.forEach(t => {
+    const o = office(t.office), b = t.branch ? branch(t.branch).name : null;
+    const key = o.prov + '|' + o.name + '|' + (b || '');
+    expBranch[key] = (expBranch[key] || 0) + 1;
+  });
+  eq('dash branches',
+    Object.fromEntries(r.branches.map(x => [x.province + '|' + x.office + '|' + (x.branch || ''), x.n]).sort()),
+    Object.fromEntries(Object.entries(expBranch).sort()));
   eq('dash oldest', r.oldest.map(t => t.code), active.filter(t => t.status === 1).sort((a, b) => a.created - b.created).slice(0, 6).map(t => 'TK-' + t.id));
   eq('dash oldest createdAt', r.oldest.map(t => Date.parse(t.createdAt)), active.filter(t => t.status === 1).sort((a, b) => a.created - b.created).slice(0, 6).map(t => t.created));
   const bkk = (ms) => new Date(ms + 7 * 3600e3).toISOString().slice(0, 10);
@@ -159,8 +168,8 @@ eq('users counts', u1.counts, { all: S.users.length, admin: 1, it: 2, staff: S.u
   ok('users ACL admin only', deniedForIt.status === 'error');
 }
 
-// ---------- knowledge base ----------
-function expKb(p) {
+// ---------- repair history (REPAIR_HISTORY) ----------
+function expHistory(p) {
   p = Object.assign({}, p, { categoryId: p.categoryId === 'none' ? 'none' : (parseInt(p.categoryId, 10) || 0) });   // server: toId_
   const list = S.kb
     .filter(k => !p.categoryId || (p.categoryId === 'none' ? k.cat == null : k.cat === p.categoryId))
@@ -170,28 +179,28 @@ function expKb(p) {
   const page = Math.min(p.page || 1, Math.max(1, Math.ceil(list.length / size)));
   return { total: list.length, page, ids: list.slice((page - 1) * size, page * size).map(k => k.id) };
 }
-async function checkKb(label, p) {
+async function checkHistory(label, p) {
   const params = Object.assign({ q: '', categoryId: 0, page: 1, pageSize: 20, facets: false }, p);
-  const r = await api('getKnowledgeBase', params);
-  if (r.status !== 'success') return fails.push('kb ' + label + ': ' + r.message);
-  eq('kb ' + label, { total: r.total, page: r.page, ids: r.articles.map(a => a.id) }, expKb(params));
+  const r = await api('getRepairHistory', params);
+  if (r.status !== 'success') return fails.push('history ' + label + ': ' + r.message);
+  eq('history ' + label, { total: r.total, page: r.page, ids: r.records.map(a => a.id) }, expHistory(params));
   return r;
 }
-const k1 = await checkKb('p1 facets', { facets: true });
-await checkKb('p2', { page: 2 });
-await checkKb('clamp', { page: 9 });
-await checkKb('cat 3', { categoryId: 3 });
-await checkKb('cat none', { categoryId: 'none' });
-await checkKb('cat string id', { categoryId: '2' });
-await checkKb('q ticket', { q: 'TK-2' });
-await checkKb('q text', { q: 'รอบสอง' });
-await checkKb('q 50%', { q: '50%' });
-await checkKb('size 5 p4', { pageSize: 5, page: 4 });
+const k1 = await checkHistory('p1 facets', { facets: true });
+await checkHistory('p2', { page: 2 });
+await checkHistory('clamp', { page: 9 });
+await checkHistory('cat 3', { categoryId: 3 });
+await checkHistory('cat none', { categoryId: 'none' });
+await checkHistory('cat string id', { categoryId: '2' });
+await checkHistory('q ticket', { q: 'TK-2' });
+await checkHistory('q text', { q: 'รอบสอง' });
+await checkHistory('q 50%', { q: '50%' });
+await checkHistory('size 5 p4', { pageSize: 5, page: 4 });
 {
   const exp = {}; S.kb.forEach(k => { const key = k.cat == null ? 'null' : k.cat; exp[key] = (exp[key] || 0) + 1; });
-  eq('kb facets', Object.fromEntries(k1.categories.map(c => [c.id == null ? 'null' : c.id, c.n]).sort()), Object.fromEntries(Object.entries(exp).sort()));
-  ok('kb facet name for null', k1.categories.find(c => c.id == null).name === '');
-  ok('kb facets only when asked', !('categories' in (await api('getKnowledgeBase', { page: 1 }))));
+  eq('history facets', Object.fromEntries(k1.categories.map(c => [c.id == null ? 'null' : c.id, c.n]).sort()), Object.fromEntries(Object.entries(exp).sort()));
+  ok('history facet name for null', k1.categories.find(c => c.id == null).name === '');
+  ok('history facets only when asked', !('categories' in (await api('getRepairHistory', { page: 1 }))));
 }
 
 // ---------- writes invalidate the cached pages ----------
@@ -246,15 +255,15 @@ await checkKb('size 5 p4', { pageSize: 5, page: 4 });
   ok('delete office', (await M('deleteMasterItem', 'office', { id: add.id })).status === 'success');
   ok('stale page rejected', (await api('deleteMasterItem', { type: 'office', id: 1 })).status === 'error');
 
-  // ประวัติ (KB): เพิ่ม -> แก้ -> ลบ
-  const kb0 = (await api('getKnowledgeBase', { pageSize: 50 })).total;
-  ok('kb add', (await api('addKnowledgeArticle', { ticketId: 3, resolutionText: 'ทดสอบเพิ่มวิธีแก้' })).status === 'success');
-  const found = await api('getKnowledgeBase', { q: 'ทดสอบเพิ่มวิธีแก้' });
-  const a = found.articles[0] || {};
-  ok('kb listed', found.total === 1 && a.ticketId === 3 && a.author === user('Uadmin').name);
-  ok('kb update', (await api('updateKnowledgeArticle', { kbId: a.id, resolutionText: 'แก้แล้ว' })).status === 'success');
-  ok('kb delete', (await api('deleteKnowledgeArticle', { kbId: a.id })).status === 'success');
-  eq('kb count back', (await api('getKnowledgeBase', { pageSize: 50 })).total, kb0);
+  // ประวัติการซ่อม (REPAIR_HISTORY): เพิ่ม -> แก้ -> ลบ
+  const hist0 = (await api('getRepairHistory', { pageSize: 50 })).total;
+  ok('history add', (await api('addRepairHistory', { ticketId: 3, resolutionText: 'ทดสอบเพิ่มวิธีแก้' })).status === 'success');
+  const found = await api('getRepairHistory', { q: 'ทดสอบเพิ่มวิธีแก้' });
+  const a = found.records[0] || {};
+  ok('history listed', found.total === 1 && a.ticketId === 3 && a.author === user('Uadmin').name);
+  ok('history update', (await api('updateRepairHistory', { historyId: a.id, resolutionText: 'แก้แล้ว' })).status === 'success');
+  ok('history delete', (await api('deleteRepairHistory', { historyId: a.id })).status === 'success');
+  eq('history count back', (await api('getRepairHistory', { pageSize: 50 })).total, hist0);
 }
 
 // ---------- แจ้งซ่อม: เบอร์ภายใน + รูปอาการเสีย (ท้ายสุด — เพิ่มตั๋วแล้วยอดที่ตรวจข้างบนจะเปลี่ยน) ----------
@@ -337,6 +346,56 @@ if (window.TARGET === 'worker') {
   const c2 = await api('createTicket', base, 'Ustaff007');
   ok('next ticket gets a new number', c2.status === 'success' && c2.ticketId > doc1.ticketId);
   ok('detail over limit rejected', (await api('createTicket', Object.assign({}, base, { issueDetail: 'ก'.repeat(500) }), 'Ustaff007')).status === 'error');
+
+  // ตรวจฟังก์ชันล้างตั๋วทั้งหมด (purgeAllTickets): เฉพาะ Admin + ต้องส่งคำยืนยันตรงเป๊ะ + ลบ KB/TICKET + รีเซ็ต TK-1 + ล้าง Storage และ Drive
+  const makeDriveMock = (id) => ({
+    _trashed: false,
+    getId: () => id,
+    isTrashed() { return this._trashed; },
+    setTrashed(v) { this._trashed = !!v; },
+  });
+  const drvInFolder = makeDriveMock('1AbCdEfGhIjKlMnOpQrStUvWxYz');
+  const drvInTicketUrl = makeDriveMock('2BcDeFgHiJkLmNoPqRsTuVwXyZa');
+  window.__driveFolderFiles['1wQSNqJ0QHgm9hKaVf4sm0_fIXprEpSsc'] = [drvInFolder];
+  window.__driveFilesById[drvInTicketUrl.getId()] = drvInTicketUrl;
+  await window.db.query(
+    'UPDATE "TICKET" SET "Doc_PDF_URL" = $1 WHERE "Ticket_ID" = 1',
+    ['https://drive.google.com/file/d/' + drvInTicketUrl.getId() + '/view']
+  );
+
+  // จองเลขตั๋วล่วงหน้าไว้ก่อนล้างระบบ เพื่อทดสอบว่าหลังล้างระบบเลขจองเก่าถูกยกเลิกและเริ่มที่ TK-1 จริง
+  const preResv = await api('generateDocument', { name: 'คนจองค้าง', problem_type: 'เครือข่าย' }, 'Ustaff006');
+  ok('pre-purge reserved doc > 1', preResv.status === 'success' && preResv.ticketId > 1);
+
+  const purgeStaff = await api('purgeAllTickets', { confirmText: 'ล้างตั๋วทั้งหมด' }, 'Ustaff005');
+  ok('staff cannot purgeAllTickets', purgeStaff.status === 'error' && /ไม่มีสิทธิ์/.test(purgeStaff.message));
+  const purgeIt = await api('purgeAllTickets', { confirmText: 'ล้างตั๋วทั้งหมด' }, 'Uit');
+  ok('IT cannot purgeAllTickets', purgeIt.status === 'error' && /ไม่มีสิทธิ์/.test(purgeIt.message));
+  const purgeWrongPhrase = await api('purgeAllTickets', { confirmText: 'ผิดคำ' }, 'Uadmin');
+  ok('wrong confirm phrase rejected', purgeWrongPhrase.status === 'error' && !drvInFolder.isTrashed());
+
+  const purgeOk = await api('purgeAllTickets', { confirmText: 'ล้างตั๋วทั้งหมด' }, 'Uadmin');
+  ok('admin purgeAllTickets succeeds', purgeOk.status === 'success' &&
+    purgeOk.ticketsDeleted > 0 && purgeOk.historyDeleted > 0 &&
+    purgeOk.storageDeleted > 0 && purgeOk.driveTrashed === 2 &&
+    Array.isArray(purgeOk.warnings) && purgeOk.warnings.length === 0);
+  ok('storage files and drive files trashed after purge',
+    drvInFolder.isTrashed() && drvInTicketUrl.isTrashed() &&
+    Object.values(window.__storage).every(f => f.deleted));
+
+  const postBoard = await api('getBoard', { closedDays: 0, pages: { 1: 1, 2: 1, 3: 1 } }, 'Uadmin');
+  const postHistory = await api('getRepairHistory', { page: 1, pageSize: 20 }, 'Uadmin');
+  const postUsers = await api('getUsers', { page: 1, pageSize: 20 }, 'Uadmin');
+  const postMaster = await api('getMasterData', {}, 'Ustaff005');
+  ok('board and REPAIR_HISTORY empty while USER and Master preserved',
+    postBoard.columns.every(c => c.all === 0) &&
+    postHistory.total === 0 &&
+    postUsers.counts.all === S.users.length &&
+    postMaster.offices.length === S.offices.length);
+
+  // ยืนยันว่าตั๋วใหม่หลังล้างระบบ (แม้ผู้ใช้ที่เคยจองเลขค้างไว้ก่อนล้าง) ต้องเริ่มที่ TK-1
+  const afterPurgeTicket = await api('createTicket', base, 'Ustaff006');
+  ok('first ticket after purge resets to TK-1', afterPurgeTicket.status === 'success' && afterPurgeTicket.ticketId === 1);
 }
 
 window.__testResult = { passes, fails };
