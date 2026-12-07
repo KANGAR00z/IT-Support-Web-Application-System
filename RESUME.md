@@ -14,13 +14,15 @@
 
 ## ✅ deploy แล้ว (2026-12-07)
 - [x] **1. รัน SQL `sql/2026-12-07-rename-repair-history.sql` บน Supabase** — เปลี่ยนชื่อตาราง `KNOWLEDGE_BASE` (`KB_ID`) → `REPAIR_HISTORY` (`History_ID`) แล้ว
-- [x] **2. อัปเดตและ Deploy `gas/*.gs`** — รองรับ `REPAIR_HISTORY`, เก็บ PDF/รูปใน Supabase Storage, ฟังก์ชันล้างตั๋วทั้งหมด (`purgeAllTickets` / `resetAllTicketsManual`) และยอดรายสาขา `branches` ในแดชบอร์ด (`READ_CACHE_PREFIX = 'rd6_'`)
+- [x] **2. อัปเดตและ Deploy `gas/*.gs`** — รองรับ `REPAIR_HISTORY`, Supabase Storage, ถังขยะ 30 วัน + ล้างแยกขอบเขต และยอดรายสาขา `branches` (`READ_CACHE_PREFIX = 'rd7_'` · เติม `?prepareThreshold=0` ใน JDBC URL พอร์ต 6543 ของ `Code.gs` แล้ว)
 - [x] **3. Deploy Cloudflare Worker `fast-ticket-backend`** — รองรับ `REPAIR_HISTORY`, `getRepairHistory` และยอดรายสาขา `branches`
 - [x] **4. อัปโหลด `DEMO/` (9 ไฟล์) ขึ้น `fast-ticket-app`** — หน้าตาใหม่ทั้ง 3 หน้า, ประตูเข้า Admin, LIFF App ตัวเดียว, PDF.js, เมนู `history`, ปุ่มล้างตั๋ว (Admin) และแผนที่ Dashboard 7 จังหวัด 77 อำเภอ + ซูมดูรายสาขา
 - [x] **5. ตั้งค่า LIFF (`MY_LIFF_ID` = `2010392375-KFCzC8ai`)** — Endpoint URL เป็น `https://fast-ticket-app.darkness7256.workers.dev/` และเปิด scope `openid` + `profile` แล้ว
 - [x] **6. ตั้งค่า `SESSION_SECRET` ใน Cloudflare Worker (`fast-ticket-backend`)** — เปิดใช้งานบัตรผ่านระบบ 8 ชม. (`createSession`) แล้ว
+- [x] **7. ระบบถังขยะ Soft Delete 30 วัน + แยกล้างข้อมูล 3 ขอบเขต** — รัน SQL `sql/2026-12-07-trash-soft-delete.sql` และ Deploy GAS/Worker/DEMO ครบแล้ว
 
 ## ⚠️ ค้างตั้งค่า / ความปลอดภัย
+- [ ] **ตั้งเวลาลบถังขยะอัตโนมัติรายวันใน GAS** — เปิด Apps Script Editor แล้วกด Run ฟังก์ชัน `installTrashAutoPurgeTrigger()` 1 ครั้ง (เพื่อให้ลบรายการเกิน 30 วันพร้อมไฟล์อัตโนมัติทุกวันเวลา 03:00 น.)
 - [ ] **เปลี่ยนรหัสผ่าน DB Supabase** + ย้ายออกจาก `Code.gs` ไป Script Properties + อัปเดต Hyperdrive (`npx wrangler hyperdrive update <id> --origin-password="..."`)
 
 ## ✅ deploy แล้ว (งาน 2026-11-02 ถึง 11-03)
@@ -30,6 +32,7 @@
 ## สถานะ: ใช้งานได้ครบ (2026-12-07)
 
 **งานล่าสุด (2026-12-06 ถึง 12-07)**
+- **ถังขยะ Soft Delete 30 วัน + แยกล้างข้อมูล 3 ขอบเขต (`tickets` / `history` / `all`)** — เพิ่ม `Deleted_At`/`Deleted_By` และปรับ `REPAIR_HISTORY.Ticket_ID` เป็น nullable `ON DELETE SET NULL` (`sql/2026-12-07-trash-soft-delete.sql`), เพิ่มคำสั่ง `getTrash` / `restoreTrashItem` / `permanentDeleteTrashItem` / `purgeExpiredTrash` / `purgeExpiredTrashAuto`, เมนู `#navTrash` + หน้า `#viewTrash` (นับถอยหลัง 30 วัน, กู้คืน, ลบถาวรพร้อมไฟล์เฉพาะใบ) และแยก 3 ปุ่มใน `#settingsDangerCard`
 - **แผนที่ Dashboard 7 จังหวัด + 77 อำเภอ + ซูมดูรายสาขา (`OpenGISData-Thailand`)** — แปลงขอบเขตจริง 7 จังหวัด 77 อำเภอด้วย `Topological Arc Splitting` (`DEMO/map-data.js`) แยกชั้นเส้นขอบจังหวัด-อำเภอ ปุ่มเปิด/ปิดเส้นอำเภอ คลิกซูมเข้าจังหวัดเพื่อดูชื่ออำเภอ พร้อมยอดแยกตามสาขาจาก `branches` ใน `getDashboard` (`gas` + `worker`)
 - **เปลี่ยนชื่อตาราง `KNOWLEDGE_BASE` → `REPAIR_HISTORY` (`History_ID`) ทั้งระบบ** (`sql/2026-12-07-rename-repair-history.sql`) + เปลี่ยนคำสั่ง API เป็น `getRepairHistory` / `addRepairHistory` / `updateRepairHistory` / `deleteRepairHistory`
 - **ฟังก์ชันล้างตั๋วทั้งหมด (DB + Supabase Storage + Google Drive)** — เพิ่มปุ่มใน Admin → ตั้งค่า (เฉพาะ Admin + พิมพ์คำยืนยัน) และ `resetAllTicketsManual()` ใน Apps Script · ลบ `REPAIR_HISTORY` + `TICKET` รีเซ็ตเลขเริ่ม `TK-1` ใหม่ (คง `USER` และข้อมูลหลักไว้) + ล้าง `pdfs/`/`images/` ใน Supabase Storage + ย้ายไฟล์ในโฟลเดอร์ Drive เก่าลงถังขยะ
@@ -39,7 +42,7 @@
 - **ประตูเข้า Admin** (`#adminAuthGate`) — ไม่เห็นคอนโซลจนยืนยันสิทธิ์ IT/Admin · บัญชีทั่วไปเห็นหน้า "ไม่มีสิทธิ์" พร้อม LINE User ID ให้คัดลอก
 - **LIFF App ตัวเดียว** (`MY_LIFF_ID`) ใช้ทั้ง 3 หน้า + บัตรผ่านระบบ 8 ชม. (Worker เซ็น HMAC-SHA256 · อ่านบทบาทสดจาก DB ทุกคำขอ) + ปุ่มออกจากระบบ
 - **ย้ายไฟล์ PDF/รูปแนบ จาก Google Drive → Supabase Storage** (ตั๋วเก่ายังเปิดจาก Drive ได้) · ดูตัวอย่าง PDF ด้วย PDF.js ทุกอุปกรณ์
-- ทดสอบ: GAS `124/124` · Worker `105/105` (PGlite ใน `tests/`)
+- ทดสอบ: GAS `173/173` · Worker `135/135` (PGlite ใน `tests/`)
 
 **ผู้ใช้ทั่วไป (LINE)**
 - แจ้งซ่อม → สร้างใบแจ้งซ่อม PDF (A4 หน้าเดียว: โลโก้กรมสรรพสามิต, เลข TK + QR ติดตาม, รูปอาการเสีย,
@@ -65,7 +68,7 @@
 - Backend: แยกเป็น 5 ไฟล์ตาม Clean Architecture (Router / UseCases / Repositories / Infrastructure / Entities)
 - **Backend ทางใหม่ (2026-11-02):** Cloudflare Worker `fast-ticket-backend` (`worker/`) ต่อ DB ผ่าน Hyperdrive —
   คำสั่งอ่าน/เขียน DB ทั้งหมด · GAS เหลือ สร้าง PDF / แจ้งซ่อม (รูปลง Supabase Storage) / ลบ PDF ร่าง ·
-  ถอยกลับ = `WORKER_API_URL = ""` ใน `DEMO/config.js` · ทดสอบ `tests/` (GAS 124) + `tests/?target=worker` (105)
+  ถอยกลับ = `WORKER_API_URL = ""` ใน `DEMO/config.js` · ทดสอบ `tests/` (GAS 173) + `tests/?target=worker` (135)
 
 - ผังหน่วยงาน: ภาค 9 → พื้นที่ → สาขา (dropdown เรียงตามผัง ชื่อสาขาย่อ · เลือกตัวสำนักงานพื้นที่ได้ทุกจังหวัด)
 - ความเร็ว: connection เดียว/request · แคชผลอ่านใน CacheService · หน้าประวัติโชว์ข้อมูลที่จำไว้ก่อน · timeout + ลองซ้ำ

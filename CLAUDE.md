@@ -266,7 +266,7 @@ DB อยู่โตเกียว (`ap-northeast-1` pooler :6543) แต่ G
 - `NOT NULL` แล้ว: `TICKET.Status/Created_Date/Category_ID`, `USER.Role` · RLS เปิดทุกตาราง ไม่มี policy
   (บล็อก REST API ของ Supabase · GAS ต่อด้วยเจ้าของตารางจึงไม่โดน)
 - `REPAIR_HISTORY.Created_By` → FK ไป `USER.LINE_User_ID`
-  (คนที่ยังไม่มีแถวใน `USER` บันทึกประวัติการซ่อมไม่ได้) · เปลี่ยนชื่อจาก `KNOWLEDGE_BASE` (`KB_ID` → `History_ID`) เมื่อ `2026-12-07` (`sql/2026-12-07-rename-repair-history.sql`)
+  (คนที่ยังไม่มีแถวใน `USER` บันทึกประวัติการซ่อมไม่ได้) · เปลี่ยนชื่อจาก `KNOWLEDGE_BASE` (`KB_ID` → `History_ID`) เมื่อ `2026-12-07` (`sql/2026-12-07-rename-repair-history.sql`) · และตั้งแต่ `2026-12-07-trash-soft-delete.sql` ยอมให้ `Ticket_ID` เป็น `NULL` (`ON DELETE SET NULL`) พร้อมเพิ่ม `Deleted_At`/`Deleted_By` เพื่อเก็บประวัติที่ลบไว้ในถังขยะ 30 วัน (`READ_CACHE_PREFIX = 'rd7_'`)
 - `TICKET.Status`: `1` = รอรับเรื่อง (Open) · `2` = กำลังดำเนินการ · `3` = เสร็จสิ้น
   ค่านี้ผูกกับ `TICKET_STATUS` ใน `Entities.gs` และคอลัมน์บอร์ดใน `admin.js`
 - ไฟล์ `sql/` ก่อน `2026-10-09-rename-org-tables.sql` ใช้ชื่อตารางเดิม (`DEPARTMENT`, `Dept_ID`) —
@@ -274,6 +274,7 @@ DB อยู่โตเกียว (`ap-northeast-1` pooler :6543) แต่ G
 
 `withConn_()` เปิด/ปิด connection ให้เอง — ตามสเปก JDBC ปิด `Connection` = ปิด
 `Statement`/`ResultSet` ทั้งหมดที่เปิดจากมัน จึงไม่ต้องปิดรายตัว
+· **Supabase Pooler (พอร์ต `6543`) + GAS JDBC:** URL เชื่อมต่อใน `gas/Code.gs` **ต้องต่อท้ายด้วย `?prepareThreshold=0`** เพื่อปิด Server-side Prepared Statement ไม่งั้น Transaction Pooler จะชนชื่อค้างแล้ว error `ERROR: prepared statement "S_1" already exists`
 
 ---
 
@@ -351,7 +352,8 @@ SVG `preserveAspectRatio` แบบ meet จะย่อ **ทั้งภาพ
 | ปุ่มเลือกหมวดหมู่ (`#categoryQuickGrid`) | ปุ่ม 1-tap ใน `index.html` สร้างจาก option ของ `<select id="category">` (ซ่อนแบบ `sr-only` แต่ยังเป็นแหล่งความจริงเดียว) — `renderCategoryQuickGrid()` เรียกหลัง `applyMasterData`, `syncCategoryTiles()` เรียกหลัง `restoreDraft`/`form.reset()`/เปลี่ยนค่า · ห้ามเอา `<select>` ออก — `form.reset()`, ร่างที่จำไว้ และ payload พึ่งมัน |
 | แถบเมนูล่างมือถือของ admin | `#tabBar` เป็น `flex` + ปุ่ม `flex-1` (ไม่ใช่ `grid-cols-N`) — IT ที่ถูกซ่อนเมนูผู้ใช้จึงไม่เหลือช่องว่าง · เพิ่มเมนูใหม่ต้องใส่ทั้ง sidebar และ `#tabBar` เหมือนเดิม |
 | board column `md:max-w-none` | ถ้าไม่ปลด `max-w` ที่ `md` มันจะทับ `md:w-[320px]` ทำให้เดสก์ท็อปเลื่อนแนวนอนโดยไม่จำเป็น |
-| แผนที่ Dashboard 7 จังหวัด 77 อำเภอ (2026-12-07) | `DEMO/map-data.js` เก็บทั้ง `PROVINCES` (7) และ `DISTRICTS` (77) จาก OpenGISData-Thailand (ใช้ Topological Arc Splitting กันขอบซ้อน) · `readDashboard_`/`readDashboard` เพิ่มยอดรายสาขา `branches` (`READ_CACHE_PREFIX = 'rd6_'`, `DASH_CACHE_KEY = 'ft_dash_v2'`) · คลิกจังหวัดเพื่อซูมดูรายอำเภอและรายสาขา |
+| แผนที่ Dashboard 7 จังหวัด 77 อำเภอ (2026-12-07) | `DEMO/map-data.js` เก็บทั้ง `PROVINCES` (7) และ `DISTRICTS` (77) จาก OpenGISData-Thailand (ใช้ Topological Arc Splitting กันขอบซ้อน) · `readDashboard_`/`readDashboard` เพิ่มยอดรายสาขา `branches` (`READ_CACHE_PREFIX = 'rd7_'`, `DASH_CACHE_KEY = 'ft_dash_v2'`) · คลิกจังหวัดเพื่อซูมดูรายอำเภอและรายสาขา |
+| ถังขยะ 30 วัน & ล้างข้อมูล 3 ขอบเขต (2026-12-07) | เพิ่ม `#navTrash` บน Sidebar + `#settingsTrashCard` ในหน้าตั้งค่าสำหรับมือถือ (เพื่อให้ `#tabBar` ล่างคง `6` เมนูไม่เบียดกัน) · `#settingsDangerCard` แยก 3 ปุ่ม (`tickets` / `history` / `all`) พร้อมคำยืนยันแยก · `permanentDeleteTrashItem` / `purgeExpiredTrash` / `purgeAllTickets` อยู่ GAS เท่านั้น (`FT_GAS_ONLY`) |
 
 **กับดัก:** ใน `index.html` มีจุดที่ JS เขียนทับ `btn.className` ทั้งก้อน — string ในนั้น
 ต้องตรงกับ class ตั้งต้นใน HTML ไม่งั้นปุ่มจะเปลี่ยนขนาดตอนกด

@@ -67,7 +67,8 @@ IT-Support-Web-Application-System/
 │   ├── 2026-10-10-org-hierarchy.sql  ภาค 9 เป็นแม่ของพื้นที่ · ชื่อสาขาเต็ม · ตัวเลือกสำนักงานพื้นที่
 │   │                                 (ไฟล์ข้างบนรันไปแล้ว · ไฟล์ก่อน 10-09 ใช้ชื่อตารางเดิม ห้ามรันซ้ำ)
 │   ├── 2026-11-02-ticket-phone.sql   TICKET.Contact_Phone (เบอร์ภายในตอนแจ้ง) — รันก่อน deploy GAS รุ่นนี้
-│   └── 2026-12-07-rename-repair-history.sql  เปลี่ยนชื่อ KNOWLEDGE_BASE (KB_ID) → REPAIR_HISTORY (History_ID)
+│   ├── 2026-12-07-rename-repair-history.sql  เปลี่ยนชื่อ KNOWLEDGE_BASE (KB_ID) → REPAIR_HISTORY (History_ID)
+│   └── 2026-12-07-trash-soft-delete.sql    ถังขยะ Soft Delete 30 วัน + ปรับ REPAIR_HISTORY.Ticket_ID เป็น ON DELETE SET NULL
 │
 ├── docs/            → เอกสารระบบ (ไม่ได้ deploy)
 │   ├── FAST_TICKET_CRUD_Modules.docx        CRUD / ACL / ฐานข้อมูล
