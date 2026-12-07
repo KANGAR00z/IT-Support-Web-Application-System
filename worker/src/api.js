@@ -12,7 +12,8 @@ import { findUserRole } from './repo.js';
 export const SESSION_TTL_SEC = 8 * 60 * 60;
 
 // ใครทำอะไรได้ — '*' = แค่ login ด้วย LINE · ต้องตรงกับ ACL ใน gas/ApiRouter.gs (และการซ่อนปุ่มใน admin.js)
-// generateDocument / createTicket / deleteTempPdf ไม่อยู่ที่นี่ — สร้าง PDF / อัปโหลดไฟล์ผ่าน GAS
+// generateDocument / createTicket / deleteTempPdf / permanentDeleteTrashItem / purgeExpiredTrash / purgeAllTickets
+// ไม่อยู่ที่นี่ — สร้าง PDF หรือจัดการลบไฟล์ใน Storage/Drive ผ่าน GAS เท่านั้น
 // createSession = ออกบัตรผ่านระบบ 8 ชม. (เฉพาะ IT/Admin และต้องยืนยันด้วย LINE ID Token เท่านั้น)
 export const ACL = {
   createSession:          ['IT', 'Admin'],
@@ -33,6 +34,8 @@ export const ACL = {
   addMasterItem:          ['Admin'],
   updateMasterItem:       ['Admin'],
   deleteMasterItem:       ['Admin'],
+  getTrash:               ['Admin'],
+  restoreTrashItem:       ['Admin'],
 };
 
 // ---------- บัตรผ่านของระบบอายุ 8 ชม. (HMAC-SHA256 ไม่ต้องพึ่งแพ็กเกจเสริม) ----------

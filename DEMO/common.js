@@ -97,8 +97,15 @@ const FT_TIMEOUT_WRITE = 60e3;   // สร้าง PDF ใช้เวลาน
 
 // ยิง 1 ครั้ง -> JSON · แปลง error ดิบของเบราว์เซอร์ ("Failed to fetch") เป็นสาเหตุที่ผู้ใช้เข้าใจ
 // GAS ที่พัง/เกินเวลาตอบเป็นหน้า HTML ไม่มี header CORS เบราว์เซอร์จึงรายงานแค่ "Failed to fetch"
-// คำสั่งที่สร้าง PDF, อัปโหลด/ลบไฟล์ขึ้น Supabase Storage และล้างตั๋วทั้งระบบอยู่ที่ GAS เสมอ — ที่เหลือไป Worker ถ้าตั้ง WORKER_API_URL ใน config.js ไว้
-const FT_GAS_ONLY = { generateDocument: true, createTicket: true, deleteTempPdf: true, purgeAllTickets: true };
+// คำสั่งที่สร้าง PDF, อัปโหลด/ลบไฟล์ขึ้น Supabase Storage, ลบถาวรในถังขยะ และล้างข้อมูลระบบอยู่ที่ GAS เสมอ — ที่เหลือไป Worker ถ้าตั้ง WORKER_API_URL ใน config.js ไว้
+const FT_GAS_ONLY = {
+  generateDocument: true,
+  createTicket: true,
+  deleteTempPdf: true,
+  purgeAllTickets: true,
+  permanentDeleteTrashItem: true,
+  purgeExpiredTrash: true,
+};
 const ftWorkerUrl = () => (typeof WORKER_API_URL !== 'undefined' && WORKER_API_URL) || '';
 const ftApiUrl = (action) => (ftWorkerUrl() && !FT_GAS_ONLY[action]) ? ftWorkerUrl() : GAS_API_URL;
 

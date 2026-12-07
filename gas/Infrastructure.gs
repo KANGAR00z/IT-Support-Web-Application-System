@@ -115,7 +115,7 @@ function cacheGetObj_(key) {
 // ผลอ่านที่แคชได้: key ผูกเลขเวอร์ชันข้อมูล · แคชเฉพาะผลที่สำเร็จ
 // name ต้องแยกตามผู้ใช้เองถ้าผลต่างกันตามคน (เช่น 'my_' + userId) · เรียกหลังผ่าน ACL แล้วเท่านั้น
 // READ_CACHE_PREFIX: เปลี่ยนเมื่อรูปข้อมูลเปลี่ยนจาก SQL (ไม่ผ่านระบบ = ไม่เปลี่ยนเลขเวอร์ชันข้อมูลให้)
-const READ_CACHE_PREFIX = 'rd6_';   // rd6: เพิ่มยอดรายสาขา (branches) ใน getDashboard
+const READ_CACHE_PREFIX = 'rd7_';   // rd7: ถังขยะ 30 วัน + ประวัติการซ่อมรองรับ Ticket_ID เป็น NULL
 
 function cachedRead_(name, fn) {
   const key = READ_CACHE_PREFIX + name + '_' + dataVersion_();
@@ -474,4 +474,60 @@ function purgeDriveFiles_(extraUrls) {
   });
 
   return { trashed: trashed, errors: errors };
+}
+
+// ลบไฟล์เฉพาะของตั๋วที่ระบุ (จากรายการ URL ของ PDF และรูปแนบ) แบบ best-effort
+// ใช้ตอนลบถาวรรายใบหรือล้างขยะที่หมดอายุ เพื่อไม่ให้กระทบไฟล์ของตั๋วใบอื่นที่ยังใช้งานอยู่
+function deleteFilesByUrls_(urls) {
+  const storagePaths = [];
+  const seenPaths = {};
+  const driveIds = [];
+  const seenDrive = {};
+
+  (urls || []).forEach(function (u) {
+    const p = storageObjectPath_(u);
+    if (p && !seenPaths[p]) {
+      seenPaths[p] = true;
+      storagePaths.push(p);
+    }
+    const fid = driveFileId_(u);
+    if (fid && !seenDrive[fid]) {
+      seenDrive[fid] = true;
+      driveIds.push(fid);
+    }
+  });
+
+  let storageDeleted = 0;
+  let driveTrashed = 0;
+  const warnings = [];
+
+  if (storagePaths.length) {
+    try {
+      const storageRes = deleteStorageBatch_(storagePaths);
+      storageDeleted = storageRes.deleted || 0;
+      (storageRes.errors || []).forEach(function (msg) { warnings.push(msg); });
+    } catch (e) {
+      warnings.push('ลบไฟล์ใน Supabase Storage ไม่สำเร็จ: ' + (e.message || e.toString()));
+    }
+  }
+
+  if (driveIds.length) {
+    if (typeof DriveApp === 'undefined') {
+      warnings.push('ไม่ได้เปิดสิทธิ์เข้าถึง Google Drive (DriveApp)');
+    } else {
+      driveIds.forEach(function (fid) {
+        try {
+          const f = DriveApp.getFileById(fid);
+          if (f && (typeof f.isTrashed !== 'function' || !f.isTrashed())) {
+            f.setTrashed(true);
+            driveTrashed++;
+          }
+        } catch (e) {
+          warnings.push('ย้ายไฟล์ Google Drive (' + fid + ') ลงถังขยะไม่สำเร็จ: ' + (e.message || e.toString()));
+        }
+      });
+    }
+  }
+
+  return { storageDeleted: storageDeleted, driveTrashed: driveTrashed, warnings: warnings };
 }

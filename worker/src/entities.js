@@ -14,6 +14,9 @@ export const ROLE_DB_VALUE = { admin: 'Admin', it: 'IT', staff: 'Staff' };
 
 export const STALE_PAGE_MSG = 'หน้าเว็บเป็นเวอร์ชันเก่า กรุณาปิดแล้วเปิดใหม่ (หรือกดรีเฟรช)';
 
+// จำนวนวันที่เก็บรายการที่ถูกลบไว้ในถังขยะก่อนลบถาวรได้
+export const TRASH_RETENTION_DAYS = 30;
+
 // id จาก client -> จำนวนเต็มบวก หรือ 0 (= ไม่ได้ระบุ/ไม่ถูกต้อง)
 export function toId(v) {
   const n = parseInt(v, 10);

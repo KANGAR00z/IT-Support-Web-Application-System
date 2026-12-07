@@ -33,6 +33,10 @@ const ACL = {
   addMasterItem:          ['Admin'],
   updateMasterItem:       ['Admin'],
   deleteMasterItem:       ['Admin'],
+  getTrash:               ['Admin'],
+  restoreTrashItem:       ['Admin'],
+  permanentDeleteTrashItem: ['Admin'],
+  purgeExpiredTrash:      ['Admin'],
   purgeAllTickets:        ['Admin']
 };
 
@@ -71,6 +75,10 @@ function doPost(e) {
       addMasterItem: addMasterItem,
       updateMasterItem: updateMasterItem,
       deleteMasterItem: deleteMasterItem,
+      getTrash: getTrash,
+      restoreTrashItem: restoreTrashItem,
+      permanentDeleteTrashItem: permanentDeleteTrashItem,
+      purgeExpiredTrash: purgeExpiredTrash,
       purgeAllTickets: purgeAllTickets
     };
     const handler = handlers[request.action];

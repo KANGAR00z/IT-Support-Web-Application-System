@@ -35,7 +35,7 @@ function ticketSelectSql_(withResolution, extraCol) {
       it."Full_Name" AS "Assignee_Name"` +
       (withResolution ? `,
       (SELECT rh."Resolution_Text" FROM "REPAIR_HISTORY" rh
-        WHERE rh."Ticket_ID" = t."Ticket_ID"
+        WHERE rh."Ticket_ID" = t."Ticket_ID" AND rh."Deleted_At" IS NULL
         ORDER BY rh."Created_Date" DESC LIMIT 1) AS "Resolution_Text"` : '') +
       (extraCol ? `,
       ` + extraCol : '') + TICKET_FROM_SQL_;
@@ -474,8 +474,9 @@ const HISTORY_FROM_SQL_ = `
     LEFT JOIN "USER"           u ON u."LINE_User_ID" = rh."Created_By"`;
 
 // f = { q, categoryId } · categoryId: 0 = ทุกหมวด · 'none' = ไม่มีหมวด (NULL) · ตัวเลข = หมวดนั้น
+// กรองเฉพาะแถวที่ยังไม่ถูกย้ายลงถังขยะ (rh."Deleted_At" IS NULL) แต่ยังคง LEFT JOIN TICKET เพื่อไม่ให้ประวัติที่ตั๋วถูกลบถาวรหายไป
 function historyWhere_(f) {
-  const w = [];
+  const w = ['rh."Deleted_At" IS NULL'];
   const p = [];
   if (f.categoryId === 'none') w.push('rh."Category_ID" IS NULL');
   else if (f.categoryId) { w.push('rh."Category_ID" = ?'); p.push(['i', f.categoryId]); }
@@ -483,7 +484,7 @@ function historyWhere_(f) {
     w.push(`concat_ws(' ', 'TK-' || rh."Ticket_ID", t."Issue_Detail", rh."Resolution_Text") ILIKE ?`);
     p.push(['s', f.q]);
   }
-  return { sql: w.length ? w.join(' AND ') : 'TRUE', params: p };
+  return { sql: w.join(' AND '), params: p };
 }
 
 function countRepairHistory_(conn, f) {
@@ -494,11 +495,12 @@ function countRepairHistory_(conn, f) {
   return rs.next() ? rs.getInt('n') : 0;
 }
 
-// ชิพหมวดหมู่: ยอดต่อหมวดของประวัติทั้งหมด (ไม่สนคำค้น) · id = null คือไม่มีหมวด
+// ชิพหมวดหมู่: ยอดต่อหมวดของประวัติทั้งหมดที่ยังไม่ถูกลบ (ไม่สนคำค้น) · id = null คือไม่มีหมวด
 function countRepairHistoryByCategory_(conn) {
   const rs = conn.prepareStatement(
     'SELECT rh."Category_ID" AS id, c."Category_Name" AS name, COUNT(*) AS n' +
     ' FROM "REPAIR_HISTORY" rh LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID" = rh."Category_ID"' +
+    ' WHERE rh."Deleted_At" IS NULL' +
     ' GROUP BY 1, 2 ORDER BY n DESC, 1').executeQuery();
   const list = [];
   while (rs.next()) {
@@ -524,15 +526,17 @@ function findRepairHistoryPage_(conn, f, size, offset) {
   const rs = stmt.executeQuery();
   const list = [];
   while (rs.next()) {
-    const ticketId = rs.getInt('Ticket_ID');
+    // Ticket_ID เป็น NULL ได้เมื่อตั๋วต้นฉบับถูกลบถาวร (ON DELETE SET NULL) — ต้องเช็ค wasNull() ทันทีหลัง getInt
+    const rawTicketId = rs.getInt('Ticket_ID');
+    const ticketId = (rs.wasNull() || !rawTicketId) ? null : rawTicketId;
     list.push({
       id: rs.getInt('History_ID'),
       ticketId: ticketId,
-      ticketCode: ticketCode_(ticketId),
+      ticketCode: ticketId ? ticketCode_(ticketId) : '',
       category: strOrNull_(rs, 'Category_Name') || '',
-      detail: strOrNull_(rs, 'Issue_Detail') || '',
+      detail: ticketId ? (strOrNull_(rs, 'Issue_Detail') || '') : '',
       resolution: strOrNull_(rs, 'Resolution_Text') || '',
-      pdfUrl: strOrNull_(rs, 'Doc_PDF_URL') || '',
+      pdfUrl: ticketId ? (strOrNull_(rs, 'Doc_PDF_URL') || '') : '',
       author: strOrNull_(rs, 'Author_Name') || '-',
       createdAt: toIsoLocal_(rs, 'Created_Date')
     });
@@ -555,15 +559,21 @@ function insertRepairHistoryFromTicket_(conn, ticketId, resolutionText, createdB
 }
 
 function updateRepairHistoryText_(conn, historyId, resolutionText) {
-  const stmt = conn.prepareStatement('UPDATE "REPAIR_HISTORY" SET "Resolution_Text" = ? WHERE "History_ID" = ?');
+  const stmt = conn.prepareStatement(
+    'UPDATE "REPAIR_HISTORY" SET "Resolution_Text" = ? WHERE "History_ID" = ? AND "Deleted_At" IS NULL');
   stmt.setString(1, resolutionText);
   stmt.setInt(2, historyId);
   return stmt.executeUpdate();
 }
 
-function deleteRepairHistory_(conn, historyId) {
-  const stmt = conn.prepareStatement('DELETE FROM "REPAIR_HISTORY" WHERE "History_ID" = ?');
-  stmt.setInt(1, historyId);
+// ย้ายประวัติการซ่อมลงถังขยะ (soft delete — เก็บไว้ 30 วันเพื่อให้กู้คืนได้)
+function deleteRepairHistory_(conn, historyId, byUserId) {
+  const stmt = conn.prepareStatement(`
+    UPDATE "REPAIR_HISTORY" SET "Deleted_At" = NOW(), "Deleted_By" = ?
+    WHERE "History_ID" = ? AND "Deleted_At" IS NULL
+  `);
+  setStringOrNull(stmt, 1, byUserId);
+  stmt.setInt(2, historyId);
   return stmt.executeUpdate();
 }
 
@@ -748,7 +758,259 @@ function deleteMasterRow_(conn, m, id) {
 }
 
 /* ---------------------------------------------------------------------------
-   PURGE (ล้างข้อมูลตั๋วทั้งหมด — Admin เท่านั้น)
+   TRASH (ถังขยะเก็บข้อมูล 30 วันก่อนลบถาวร — Admin เท่านั้น)
+   --------------------------------------------------------------------------- */
+
+// นับจำนวนรายการในถังขยะ: แยกทั้งส่วนที่ยังกู้คืนได้ (ภายใน 30 วัน) และส่วนที่หมดอายุแล้ว
+function countTrash_(conn) {
+  const stmt = conn.prepareStatement(`
+    SELECT
+      (SELECT COUNT(*) FROM "TICKET"
+        WHERE "Deleted_At" IS NOT NULL AND "Deleted_At" >= NOW() - make_interval(days => ?)) AS tickets,
+      (SELECT COUNT(*) FROM "REPAIR_HISTORY"
+        WHERE "Deleted_At" IS NOT NULL AND "Deleted_At" >= NOW() - make_interval(days => ?)) AS history,
+      (SELECT COUNT(*) FROM "TICKET"
+        WHERE "Deleted_At" IS NOT NULL AND "Deleted_At" < NOW() - make_interval(days => ?)) AS expired_tickets,
+      (SELECT COUNT(*) FROM "REPAIR_HISTORY"
+        WHERE "Deleted_At" IS NOT NULL AND "Deleted_At" < NOW() - make_interval(days => ?)) AS expired_history
+  `);
+  stmt.setInt(1, TRASH_RETENTION_DAYS);
+  stmt.setInt(2, TRASH_RETENTION_DAYS);
+  stmt.setInt(3, TRASH_RETENTION_DAYS);
+  stmt.setInt(4, TRASH_RETENTION_DAYS);
+  const rs = stmt.executeQuery();
+  rs.next();
+  return {
+    tickets: rs.getInt('tickets'),
+    history: rs.getInt('history'),
+    expiredTickets: rs.getInt('expired_tickets'),
+    expiredHistory: rs.getInt('expired_history')
+  };
+}
+
+// ประกอบส่วน FROM + WHERE ของรายการถังขยะ (ใช้ร่วมกันทั้ง countTrashItems_ และ findTrashPage_)
+function trashQueryConfig_(type, q) {
+  const params = [['i', TRASH_RETENTION_DAYS]];
+  if (type === 'history') {
+    const fromSql = `
+      FROM "REPAIR_HISTORY" rh
+      LEFT JOIN "ISSUE_CATEGORY" c  ON c."Category_ID"   = rh."Category_ID"
+      LEFT JOIN "TICKET"         t  ON t."Ticket_ID"     = rh."Ticket_ID"
+      LEFT JOIN "USER"           u  ON u."LINE_User_ID"  = rh."Created_By"
+      LEFT JOIN "USER"           db ON db."LINE_User_ID" = rh."Deleted_By"`;
+    const where = [
+      'rh."Deleted_At" IS NOT NULL',
+      'rh."Deleted_At" >= NOW() - make_interval(days => ?)'
+    ];
+    if (q) {
+      where.push(`concat_ws(' ', 'RH-' || rh."History_ID", 'TK-' || rh."Ticket_ID", t."Issue_Detail", rh."Resolution_Text", c."Category_Name", u."Full_Name", db."Full_Name") ILIKE ?`);
+      params.push(['s', q]);
+    }
+    return { fromSql: fromSql, whereSql: where.join(' AND '), params: params };
+  }
+
+  const fromSql = `
+    FROM "TICKET" t
+    LEFT JOIN "ISSUE_CATEGORY" c  ON c."Category_ID"   = t."Category_ID"
+    LEFT JOIN "EXCISE_OFFICE"  o  ON o."Office_ID"     = t."Office_ID"
+    LEFT JOIN "BRANCH"         b  ON b."Branch_ID"     = t."Branch_ID"
+    LEFT JOIN "USER"           u  ON u."LINE_User_ID"  = t."LINE_User_ID"
+    LEFT JOIN "USER"           db ON db."LINE_User_ID" = t."Deleted_By"`;
+  const where = [
+    't."Deleted_At" IS NOT NULL',
+    't."Deleted_At" >= NOW() - make_interval(days => ?)'
+  ];
+  if (q) {
+    where.push(`concat_ws(' ', 'TK-' || t."Ticket_ID", t."Issue_Detail", u."Full_Name", b."Branch_Name", o."Office_Name", o."Province", c."Category_Name", db."Full_Name") ILIKE ?`);
+    params.push(['s', q]);
+  }
+  return { fromSql: fromSql, whereSql: where.join(' AND '), params: params };
+}
+
+function countTrashItems_(conn, type, q) {
+  const cfg = trashQueryConfig_(type, q);
+  const stmt = conn.prepareStatement('SELECT COUNT(*) AS n ' + cfg.fromSql + ' WHERE ' + cfg.whereSql);
+  bindParams_(stmt, cfg.params);
+  const rs = stmt.executeQuery();
+  return rs.next() ? rs.getInt('n') : 0;
+}
+
+// ดึงรายการในถังขยะที่ยังไม่หมดอายุ (ภายใน 30 วัน) เรียงจากที่เพิ่งลบล่าสุด
+function findTrashPage_(conn, type, q, size, offset) {
+  const cfg = trashQueryConfig_(type, q);
+  if (type === 'history') {
+    const stmt = conn.prepareStatement(`
+      SELECT
+        rh."History_ID", rh."Ticket_ID", rh."Resolution_Text", rh."Deleted_At", rh."Deleted_By",
+        (rh."Deleted_At" + make_interval(days => ?)) AS "Expires_At",
+        GREATEST(1, CEIL(EXTRACT(EPOCH FROM ((rh."Deleted_At" + make_interval(days => ?)) - NOW())) / 86400))::int AS "Days_Left",
+        c."Category_Name", t."Issue_Detail",
+        u."Full_Name" AS "Author_Name",
+        db."Full_Name" AS "Deleted_By_Name"` +
+      cfg.fromSql + `
+      WHERE ` + cfg.whereSql + `
+      ORDER BY rh."Deleted_At" DESC, rh."History_ID" DESC
+      LIMIT ? OFFSET ?`);
+    stmt.setInt(1, TRASH_RETENTION_DAYS);
+    stmt.setInt(2, TRASH_RETENTION_DAYS);
+    const i = bindParams_(stmt, cfg.params, 3);
+    stmt.setInt(i, size);
+    stmt.setInt(i + 1, offset);
+    const rs = stmt.executeQuery();
+    const list = [];
+    while (rs.next()) {
+      const id = rs.getInt('History_ID');
+      const rawTicketId = rs.getInt('Ticket_ID');
+      const ticketId = (rs.wasNull() || !rawTicketId) ? null : rawTicketId;
+      list.push({
+        id: id,
+        code: 'RH-' + id,
+        ticketId: ticketId,
+        ticketCode: ticketId ? ticketCode_(ticketId) : '',
+        detail: ticketId ? (strOrNull_(rs, 'Issue_Detail') || '') : '',
+        resolution: strOrNull_(rs, 'Resolution_Text') || '',
+        category: strOrNull_(rs, 'Category_Name') || '',
+        author: strOrNull_(rs, 'Author_Name') || '-',
+        deletedAt: toIsoLocal_(rs, 'Deleted_At'),
+        deletedBy: strOrNull_(rs, 'Deleted_By_Name') || strOrNull_(rs, 'Deleted_By') || '-',
+        expiresAt: toIsoLocal_(rs, 'Expires_At'),
+        daysLeft: rs.getInt('Days_Left')
+      });
+    }
+    return list;
+  }
+
+  const stmt = conn.prepareStatement(`
+    SELECT
+      t."Ticket_ID", t."Issue_Detail", t."Deleted_At", t."Deleted_By",
+      (t."Deleted_At" + make_interval(days => ?)) AS "Expires_At",
+      GREATEST(1, CEIL(EXTRACT(EPOCH FROM ((t."Deleted_At" + make_interval(days => ?)) - NOW())) / 86400))::int AS "Days_Left",
+      c."Category_Name", o."Office_Name", b."Branch_Name",
+      u."Full_Name" AS "Reporter_Name",
+      db."Full_Name" AS "Deleted_By_Name"` +
+    cfg.fromSql + `
+    WHERE ` + cfg.whereSql + `
+    ORDER BY t."Deleted_At" DESC, t."Ticket_ID" DESC
+    LIMIT ? OFFSET ?`);
+  stmt.setInt(1, TRASH_RETENTION_DAYS);
+  stmt.setInt(2, TRASH_RETENTION_DAYS);
+  const i = bindParams_(stmt, cfg.params, 3);
+  stmt.setInt(i, size);
+  stmt.setInt(i + 1, offset);
+  const rs = stmt.executeQuery();
+  const list = [];
+  while (rs.next()) {
+    const id = rs.getInt('Ticket_ID');
+    list.push({
+      id: id,
+      code: ticketCode_(id),
+      ticketId: id,
+      ticketCode: ticketCode_(id),
+      detail: strOrNull_(rs, 'Issue_Detail') || '',
+      category: strOrNull_(rs, 'Category_Name') || '',
+      office: strOrNull_(rs, 'Office_Name') || '',
+      branch: strOrNull_(rs, 'Branch_Name') || '',
+      reporter: strOrNull_(rs, 'Reporter_Name') || '-',
+      deletedAt: toIsoLocal_(rs, 'Deleted_At'),
+      deletedBy: strOrNull_(rs, 'Deleted_By_Name') || strOrNull_(rs, 'Deleted_By') || '-',
+      expiresAt: toIsoLocal_(rs, 'Expires_At'),
+      daysLeft: rs.getInt('Days_Left')
+    });
+  }
+  return list;
+}
+
+// กู้คืนรายการจากถังขยะ — คืนค่า 'ok' (สำเร็จ) | 'expired' (เกิน 30 วัน) | 'not_in_trash' (ไม่อยู่ในถังขยะ)
+function restoreTrashRow_(conn, type, id) {
+  const table = type === 'history' ? 'REPAIR_HISTORY' : 'TICKET';
+  const idCol = type === 'history' ? 'History_ID' : 'Ticket_ID';
+  const checkStmt = conn.prepareStatement(
+    'SELECT "Deleted_At", CASE WHEN "Deleted_At" >= NOW() - make_interval(days => ?) THEN 1 ELSE 0 END AS recoverable' +
+    ' FROM "' + table + '" WHERE "' + idCol + '" = ?'
+  );
+  checkStmt.setInt(1, TRASH_RETENTION_DAYS);
+  checkStmt.setInt(2, id);
+  const rs = checkStmt.executeQuery();
+  if (!rs.next() || !strOrNull_(rs, 'Deleted_At')) return 'not_in_trash';
+  if (rs.getInt('recoverable') !== 1) return 'expired';
+
+  const updStmt = conn.prepareStatement(
+    'UPDATE "' + table + '" SET "Deleted_At" = NULL, "Deleted_By" = NULL' +
+    ' WHERE "' + idCol + '" = ? AND "Deleted_At" IS NOT NULL AND "Deleted_At" >= NOW() - make_interval(days => ?)'
+  );
+  updStmt.setInt(1, id);
+  updStmt.setInt(2, TRASH_RETENTION_DAYS);
+  return updStmt.executeUpdate() > 0 ? 'ok' : 'expired';
+}
+
+// ลบรายการในถังขยะถาวรรายชิ้น (ห้ามลบแถวที่ยังใช้งานอยู่ — ต้องมี Deleted_At IS NOT NULL เสมอ)
+function permanentDeleteTrashRow_(conn, type, id) {
+  if (type === 'history') {
+    const delHist = conn.prepareStatement(
+      'DELETE FROM "REPAIR_HISTORY" WHERE "History_ID" = ? AND "Deleted_At" IS NOT NULL'
+    );
+    delHist.setInt(1, id);
+    return { deleted: delHist.executeUpdate(), urls: [] };
+  }
+
+  const urlStmt = conn.prepareStatement(
+    'SELECT "Doc_PDF_URL", "Image_URL" FROM "TICKET" WHERE "Ticket_ID" = ? AND "Deleted_At" IS NOT NULL'
+  );
+  urlStmt.setInt(1, id);
+  const rs = urlStmt.executeQuery();
+  const urls = [];
+  if (rs.next()) {
+    const pdf = strOrNull_(rs, 'Doc_PDF_URL');
+    const img = strOrNull_(rs, 'Image_URL');
+    if (pdf) urls.push(pdf);
+    if (img) urls.push(img);
+  }
+
+  // ลบเฉพาะ TICKET ที่อยู่ในถังขยะ — ประวัติการซ่อมที่ยังใช้งานอยู่จะถูก FK ON DELETE SET NULL ตั้ง Ticket_ID = NULL ให้อัตโนมัติ
+  const delTick = conn.prepareStatement(
+    'DELETE FROM "TICKET" WHERE "Ticket_ID" = ? AND "Deleted_At" IS NOT NULL'
+  );
+  delTick.setInt(1, id);
+  const deleted = delTick.executeUpdate();
+  return { deleted: deleted, urls: deleted > 0 ? urls : [] };
+}
+
+// ล้างรายการในถังขยะภายใน transaction (purgeAll = true ล้างทั้งหมดในถังขยะ, false = เฉพาะที่หมดอายุเกิน 30 วัน)
+function purgeExpiredTrashRows_(conn, purgeAll) {
+  const cond = purgeAll
+    ? '"Deleted_At" IS NOT NULL'
+    : '"Deleted_At" IS NOT NULL AND "Deleted_At" < NOW() - make_interval(days => ?)';
+
+  // 1) เก็บลิงก์ไฟล์ของตั๋วที่เข้าเงื่อนไขก่อน เพื่อตามไปลบไฟล์ออกจาก Storage และ Drive หลัง commit
+  const urlStmt = conn.prepareStatement(
+    'SELECT "Doc_PDF_URL", "Image_URL" FROM "TICKET" WHERE (' + cond + ')' +
+    ' AND ("Doc_PDF_URL" IS NOT NULL OR "Image_URL" IS NOT NULL)'
+  );
+  if (!purgeAll) urlStmt.setInt(1, TRASH_RETENTION_DAYS);
+  const rs = urlStmt.executeQuery();
+  const urls = [];
+  while (rs.next()) {
+    const pdf = strOrNull_(rs, 'Doc_PDF_URL');
+    const img = strOrNull_(rs, 'Image_URL');
+    if (pdf) urls.push(pdf);
+    if (img) urls.push(img);
+  }
+
+  // 2) ลบประวัติการซ่อมที่อยู่ในถังขยะและเข้าเงื่อนไขก่อน
+  const histStmt = conn.prepareStatement('DELETE FROM "REPAIR_HISTORY" WHERE ' + cond);
+  if (!purgeAll) histStmt.setInt(1, TRASH_RETENTION_DAYS);
+  const historyDeleted = histStmt.executeUpdate();
+
+  // 3) ลบตั๋วที่อยู่ในถังขยะและเข้าเงื่อนไข (ประวัติการซ่อมที่ยัง active จะถูก FK ตั้ง Ticket_ID = NULL โดยไม่หาย)
+  const tickStmt = conn.prepareStatement('DELETE FROM "TICKET" WHERE ' + cond);
+  if (!purgeAll) tickStmt.setInt(1, TRASH_RETENTION_DAYS);
+  const ticketsDeleted = tickStmt.executeUpdate();
+
+  return { urls: urls, ticketsDeleted: ticketsDeleted, historyDeleted: historyDeleted };
+}
+
+/* ---------------------------------------------------------------------------
+   PURGE (ล้างข้อมูลตั๋ว/ประวัติตามขอบเขต — Admin เท่านั้น)
    --------------------------------------------------------------------------- */
 
 // ดึงลิงก์ไฟล์ทั้งหมด (ทั้ง PDF และรูปแนบ รวมตั๋วที่ถูก soft delete) เพื่อนำไปตามลบใน Storage และ Drive
@@ -766,14 +1028,22 @@ function findAllTicketFileUrls_(conn) {
   return urls;
 }
 
-// ลบข้อมูลประวัติการซ่อม (REPAIR_HISTORY) และตั๋วทั้งหมด (TICKET) พร้อมรีเซ็ตเลขรันให้เริ่มที่ 1 ใหม่
+// ล้างข้อมูลตามขอบเขตที่เลือก ('history' | 'tickets' | 'all') พร้อมรีเซ็ตเลขรันให้เริ่มที่ 1 ใหม่
 // คงตาราง USER และข้อมูลหลัก (EXCISE_OFFICE / BRANCH / DEPARTMENT / ISSUE_CATEGORY) ไว้ทั้งหมด
-function purgeAllTicketsAndHistory_(conn) {
-  // ต้องลบ REPAIR_HISTORY ก่อนเสมอ เพราะมี Foreign Key อ้างถึง TICKET.Ticket_ID
-  const historyDeleted = conn.prepareStatement('DELETE FROM "REPAIR_HISTORY"').executeUpdate();
-  const ticketsDeleted = conn.prepareStatement('DELETE FROM "TICKET"').executeUpdate();
-  // setval(..., 1, false) ทำให้ nextval() ครั้งถัดไปได้เลข 1 ทันที (เริ่ม TK-1 ใหม่)
-  conn.prepareStatement(`SELECT setval(pg_get_serial_sequence('"TICKET"', 'Ticket_ID'), 1, false)`).executeQuery();
-  conn.prepareStatement(`SELECT setval(pg_get_serial_sequence('"REPAIR_HISTORY"', 'History_ID'), 1, false)`).executeQuery();
+function purgeAllTicketsAndHistory_(conn, scope) {
+  const target = scope || 'all';
+  let historyDeleted = 0;
+  let ticketsDeleted = 0;
+
+  if (target === 'history' || target === 'all') {
+    historyDeleted = conn.prepareStatement('DELETE FROM "REPAIR_HISTORY"').executeUpdate();
+    conn.prepareStatement(`SELECT setval(pg_get_serial_sequence('"REPAIR_HISTORY"', 'History_ID'), 1, false)`).executeQuery();
+  }
+  if (target === 'tickets' || target === 'all') {
+    // เมื่อล้างเฉพาะตั๋ว FK ON DELETE SET NULL จะตั้ง REPAIR_HISTORY.Ticket_ID = NULL ให้อัตโนมัติโดยไม่ลบประวัติ
+    ticketsDeleted = conn.prepareStatement('DELETE FROM "TICKET"').executeUpdate();
+    // setval(..., 1, false) ทำให้ nextval() ครั้งถัดไปได้เลข 1 ทันที (เริ่ม TK-1 ใหม่)
+    conn.prepareStatement(`SELECT setval(pg_get_serial_sequence('"TICKET"', 'Ticket_ID'), 1, false)`).executeQuery();
+  }
   return { ticketsDeleted: ticketsDeleted, historyDeleted: historyDeleted };
 }

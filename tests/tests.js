@@ -255,15 +255,99 @@ await checkHistory('size 5 p4', { pageSize: 5, page: 4 });
   ok('delete office', (await M('deleteMasterItem', 'office', { id: add.id })).status === 'success');
   ok('stale page rejected', (await api('deleteMasterItem', { type: 'office', id: 1 })).status === 'error');
 
-  // ประวัติการซ่อม (REPAIR_HISTORY): เพิ่ม -> แก้ -> ลบ
+  // ประวัติการซ่อม (REPAIR_HISTORY): เพิ่ม -> แก้ -> ย้ายลงถังขยะ (soft delete)
   const hist0 = (await api('getRepairHistory', { pageSize: 50 })).total;
   ok('history add', (await api('addRepairHistory', { ticketId: 3, resolutionText: 'ทดสอบเพิ่มวิธีแก้' })).status === 'success');
   const found = await api('getRepairHistory', { q: 'ทดสอบเพิ่มวิธีแก้' });
   const a = found.records[0] || {};
   ok('history listed', found.total === 1 && a.ticketId === 3 && a.author === user('Uadmin').name);
   ok('history update', (await api('updateRepairHistory', { historyId: a.id, resolutionText: 'แก้แล้ว' })).status === 'success');
-  ok('history delete', (await api('deleteRepairHistory', { historyId: a.id })).status === 'success');
+  const histDel = await api('deleteRepairHistory', { historyId: a.id });
+  ok('history soft delete', histDel.status === 'success' && /ลงถังขยะแล้ว \(เก็บไว้ 30 วัน\)/.test(histDel.message));
   eq('history count back', (await api('getRepairHistory', { pageSize: 50 })).total, hist0);
+  ok('soft-deleted history hidden from search', (await api('getRepairHistory', { q: 'แก้แล้ว' })).total === 0);
+  ok('soft-deleted history rejected by update', (await api('updateRepairHistory', { historyId: a.id, resolutionText: 'แก้ซ้ำ' })).status === 'error');
+  const tk3 = S.tickets.find(t => t.id === 3);
+  const myTk3SoftDel = ((await api('getMyTickets', {}, tk3.rep)).tickets || []).find(t => t.id === 3) || {};
+  ok('soft-deleted resolution hidden on getMyTickets', myTk3SoftDel.resolution !== 'แก้แล้ว');
+
+  // ถังขยะ 30 วัน (ทั้ง GAS และ Worker): ดูรายการ -> กู้คืน -> เกิน 30 วันกู้ไม่ได้ -> ACL เฉพาะ Admin
+  const seedDeletedCount = S.tickets.filter(t => t.deleted).length;
+  const trashDefault = await api('getTrash', { pageSize: 2, page: 1 });
+  ok('getTrash defaults to ticket and paginates',
+    trashDefault.status === 'success' && trashDefault.type === 'ticket' &&
+    trashDefault.total === seedDeletedCount && trashDefault.items.length === Math.min(2, seedDeletedCount));
+  const trashHist = await api('getTrash', { type: 'history' });
+  const trashHistRow = (trashHist.items || []).find(x => x.id === a.id) || {};
+  ok('trash lists soft-deleted history',
+    trashHist.status === 'success' && trashHist.type === 'history' && trashHist.retentionDays === 30 &&
+    trashHist.counts.history === 1 && trashHist.counts.tickets === seedDeletedCount &&
+    trashHist.counts.expiredHistory === 0 && trashHist.counts.expiredTickets === 0 &&
+    trashHistRow.code === 'RH-' + a.id && trashHistRow.ticketId === 3 && trashHistRow.ticketCode === 'TK-3' &&
+    trashHistRow.resolution === 'แก้แล้ว' && trashHistRow.author === user('Uadmin').name &&
+    trashHistRow.deletedBy === user('Uadmin').name && trashHistRow.daysLeft >= 29 && trashHistRow.daysLeft <= 30 &&
+    !!trashHistRow.deletedAt && !!trashHistRow.expiresAt);
+  ok('getTrash history search matches q',
+    (await api('getTrash', { type: 'history', q: 'แก้แล้ว' })).total === 1);
+
+  const restHist = await api('restoreTrashItem', { type: 'history', id: a.id });
+  ok('restore history ok', restHist.status === 'success' && restHist.type === 'history' && restHist.id === a.id);
+  ok('restored history visible again', (await api('getRepairHistory', { q: 'แก้แล้ว' })).total === 1);
+  ok('restored history visible on getMyTickets',
+    (((await api('getMyTickets', {}, tk3.rep)).tickets || []).find(t => t.id === 3) || {}).resolution === 'แก้แล้ว');
+  ok('restored history gone from trash', (await api('getTrash', { type: 'history' })).counts.history === 0);
+  ok('restore active history fails', (await api('restoreTrashItem', { type: 'history', id: a.id })).status === 'error');
+
+  // ประวัติที่ลบเกิน 30 วัน -> นับใน expiredHistory และห้ามกู้คืน
+  await api('deleteRepairHistory', { historyId: a.id });
+  await window.db.query('UPDATE "REPAIR_HISTORY" SET "Deleted_At" = NOW() - INTERVAL \'31 days\' WHERE "History_ID" = $1', [a.id]);
+  const expHistTrash = await api('getTrash', { type: 'history' });
+  ok('expired history excluded from trash list and counted',
+    expHistTrash.counts.expiredHistory === 1 && expHistTrash.counts.history === 0 &&
+    !(expHistTrash.items || []).some(x => x.id === a.id));
+  const restExpHist = await api('restoreTrashItem', { type: 'history', id: a.id });
+  ok('expired history cannot be restored', restExpHist.status === 'error' && /30 วัน/.test(restExpHist.message));
+  await window.db.query('DELETE FROM "REPAIR_HISTORY" WHERE "History_ID" = $1', [a.id]);
+
+  // Soft-delete ตั๋ว: getMyTickets ยังเห็นสถานะยกเลิก -> เห็นในถังขยะ -> กู้คืน -> เกิน 30 วันกู้ไม่ได้
+  const tkTest = active[0];
+  const tkDel = await api('deleteTicket', { ticketId: tkTest.id });
+  ok('ticket soft delete', tkDel.status === 'success' && tkDel.message.includes('ย้ายงาน TK-' + tkTest.id + ' ลงถังขยะแล้ว (เก็บไว้ 30 วัน)'));
+  const myDelTk = ((await api('getMyTickets', {}, tkTest.rep)).tickets || []).find(t => t.id === tkTest.id) || {};
+  ok('soft-deleted ticket still visible in getMyTickets as cancelled', myDelTk.id === tkTest.id && myDelTk.cancelled === true);
+  const trashTk = await api('getTrash', { type: 'ticket', q: 'TK-' + tkTest.id });
+  const trashTkRow = (trashTk.items || []).find(x => x.id === tkTest.id) || {};
+  ok('trash lists soft-deleted ticket',
+    trashTk.status === 'success' && trashTk.type === 'ticket' &&
+    trashTk.counts.tickets === seedDeletedCount + 1 &&
+    trashTkRow.code === 'TK-' + tkTest.id && trashTkRow.ticketId === tkTest.id && trashTkRow.ticketCode === 'TK-' + tkTest.id &&
+    trashTkRow.reporter === user(tkTest.rep).name && trashTkRow.deletedBy === user('Uadmin').name &&
+    trashTkRow.daysLeft >= 29 && trashTkRow.daysLeft <= 30);
+
+  const restTk = await api('restoreTrashItem', { type: 'ticket', id: tkTest.id });
+  ok('restore ticket ok', restTk.status === 'success' && restTk.type === 'ticket' && restTk.id === tkTest.id);
+  const myRestTk = ((await api('getMyTickets', {}, tkTest.rep)).tickets || []).find(t => t.id === tkTest.id) || {};
+  ok('restored ticket no longer cancelled', myRestTk.id === tkTest.id && myRestTk.cancelled === false);
+  ok('restored ticket gone from trash', (await api('getTrash', { type: 'ticket' })).counts.tickets === seedDeletedCount);
+
+  await api('deleteTicket', { ticketId: tkTest.id });
+  await window.db.query('UPDATE "TICKET" SET "Deleted_At" = NOW() - INTERVAL \'31 days\' WHERE "Ticket_ID" = $1', [tkTest.id]);
+  const expTkTrash = await api('getTrash', { type: 'ticket' });
+  ok('expired ticket excluded from trash list and counted',
+    expTkTrash.counts.expiredTickets === 1 && expTkTrash.counts.tickets === seedDeletedCount &&
+    !(expTkTrash.items || []).some(x => x.id === tkTest.id));
+  const restExpTk = await api('restoreTrashItem', { type: 'ticket', id: tkTest.id });
+  ok('expired ticket cannot be restored', restExpTk.status === 'error' && /30 วัน/.test(restExpTk.message));
+  // กู้คืนตั๋วทดสอบกลับเป็นปกติผ่าน API เพื่อล้างแคช GAS และคงข้อมูลตั้งต้นเดิม
+  await window.db.query('UPDATE "TICKET" SET "Deleted_At" = NOW(), "Deleted_By" = \'Uadmin\' WHERE "Ticket_ID" = $1', [tkTest.id]);
+  ok('restore test ticket back to seed state', (await api('restoreTrashItem', { type: 'ticket', id: tkTest.id })).status === 'success');
+
+  // ACL ของถังขยะ: IT และ Staff ต้องถูกปฏิเสธทั้ง getTrash และ restoreTrashItem
+  ok('IT rejected from getTrash', (await api('getTrash', { type: 'ticket' }, 'Uit')).status === 'error');
+  ok('Staff rejected from getTrash', (await api('getTrash', { type: 'ticket' }, 'Ustaff001')).status === 'error');
+  ok('IT rejected from restoreTrashItem', (await api('restoreTrashItem', { type: 'ticket', id: 1 }, 'Uit')).status === 'error');
+  ok('Staff rejected from restoreTrashItem', (await api('restoreTrashItem', { type: 'ticket', id: 1 }, 'Ustaff001')).status === 'error');
+  ok('getTrash rejects invalid type', (await api('getTrash', { type: 'invalid' })).status === 'error');
 }
 
 // ---------- แจ้งซ่อม: เบอร์ภายใน + รูปอาการเสีย (ท้ายสุด — เพิ่มตั๋วแล้วยอดที่ตรวจข้างบนจะเปลี่ยน) ----------
@@ -275,6 +359,10 @@ if (window.TARGET === 'worker') {
   eq('phone + photo from DB', [t.phone, /^https:\/\/test-proj\.supabase\.co\/storage\/v1\/object\/public\/fast-ticket-files\/images\//.test(t.imageUrl)], ['64305', true]);
   const gasOnly = await api('createTicket', {}, 'Ustaff005');
   ok('createTicket stays on GAS', gasOnly.status === 'error' && /ไม่พบคำสั่ง/.test(gasOnly.message));
+  for (const act of ['permanentDeleteTrashItem', 'purgeExpiredTrash', 'purgeAllTickets']) {
+    const rGasOnly = await api(act, {}, 'Uadmin');
+    ok(act + ' stays on GAS', rGasOnly.status === 'error' && /ไม่พบคำสั่ง/.test(rGasOnly.message));
+  }
 
   // บัตรผ่านระบบ 8 ชม. (Session Token): ออกได้เฉพาะ IT/Admin ด้วย LINE token จริง, ใช้เรียก API ได้, ห้ามต่ออายุซ้ำด้วยบัตรเดิม, ลดสิทธิ์แล้วตัดทันที
   const sessAdmin = await api('createSession', {}, 'Uadmin');
@@ -347,13 +435,129 @@ if (window.TARGET === 'worker') {
   ok('next ticket gets a new number', c2.status === 'success' && c2.ticketId > doc1.ticketId);
   ok('detail over limit rejected', (await api('createTicket', Object.assign({}, base, { issueDetail: 'ก'.repeat(500) }), 'Ustaff007')).status === 'error');
 
-  // ตรวจฟังก์ชันล้างตั๋วทั้งหมด (purgeAllTickets): เฉพาะ Admin + ต้องส่งคำยืนยันตรงเป๊ะ + ลบ KB/TICKET + รีเซ็ต TK-1 + ล้าง Storage และ Drive
+  // ตรวจลบถาวรเฉพาะรายการ, ล้างถังขยะที่หมดอายุ, และล้างระบบแบบแยกส่วน (GAS เท่านั้น — จัดการ Storage + Drive)
   const makeDriveMock = (id) => ({
     _trashed: false,
     getId: () => id,
     isTrashed() { return this._trashed; },
     setTrashed(v) { this._trashed = !!v; },
   });
+  const doc1Path = doc1.url.split('/public/fast-ticket-files/')[1];
+  const rImgPath = t.imageUrl.split('/public/fast-ticket-files/')[1];
+
+  // ACL ของคำสั่งลบถาวรและล้างข้อมูล: IT และ Staff ต้องถูกปฏิเสธทั้งหมด
+  for (const roleSub of ['Ustaff005', 'Uit']) {
+    ok(roleSub + ' rejected from permanentDeleteTrashItem',
+      (await api('permanentDeleteTrashItem', { type: 'ticket', id: 1 }, roleSub)).status === 'error' &&
+      /ไม่มีสิทธิ์/.test((await api('permanentDeleteTrashItem', { type: 'ticket', id: 1 }, roleSub)).message));
+    ok(roleSub + ' rejected from purgeExpiredTrash',
+      (await api('purgeExpiredTrash', { all: false }, roleSub)).status === 'error' &&
+      /ไม่มีสิทธิ์/.test((await api('purgeExpiredTrash', { all: false }, roleSub)).message));
+    ok(roleSub + ' rejected from purgeAllTickets',
+      (await api('purgeAllTickets', { scope: 'all', confirmText: 'ล้างตั๋วทั้งหมด' }, roleSub)).status === 'error' &&
+      /ไม่มีสิทธิ์/.test((await api('purgeAllTickets', { scope: 'all', confirmText: 'ล้างตั๋วทั้งหมด' }, roleSub)).message));
+  }
+
+  // 1) permanentDeleteTrashItem: ลบตั๋วในถังขยะถาวรเฉพาะใบ -> ลบเฉพาะไฟล์ของใบนั้น, ไฟล์ของตั๋วอื่นยังอยู่, และ REPAIR_HISTORY ค้างอยู่แบบ Ticket_ID = NULL
+  const delTk = await api('createTicket', Object.assign({}, base, { issueDetail: 'ตั๋วที่จะลบถาวร', imageData: img, imageType: 'image/jpeg' }), 'Ustaff005');
+  const delTkRow = ((await api('getMyTickets', {}, 'Ustaff005')).tickets || []).find(x => x.id === delTk.ticketId) || {};
+  const delImgPath = delTkRow.imageUrl.split('/public/fast-ticket-files/')[1];
+  const drvSingle = makeDriveMock('3CdEfGhIjKlMnOpQrStUvWxYzAb');
+  window.__driveFilesById[drvSingle.getId()] = drvSingle;
+  await window.db.query('UPDATE "TICKET" SET "Doc_PDF_URL" = $1 WHERE "Ticket_ID" = $2',
+    ['https://drive.google.com/file/d/' + drvSingle.getId() + '/view', delTk.ticketId]);
+  await api('addRepairHistory', { ticketId: delTk.ticketId, resolutionText: 'วิธีแก้ของตั๋วที่จะลบถาวร' });
+  const delHistRec = ((await api('getRepairHistory', { q: 'วิธีแก้ของตั๋วที่จะลบถาวร' })).records || [])[0] || {};
+  ok('cannot permanently delete active ticket', (await api('permanentDeleteTrashItem', { type: 'ticket', id: delTk.ticketId })).status === 'error');
+  await api('deleteTicket', { ticketId: delTk.ticketId });
+  const permTk = await api('permanentDeleteTrashItem', { type: 'ticket', id: delTk.ticketId });
+  ok('permanentDeleteTrashItem ticket removes only its files',
+    permTk.status === 'success' && permTk.deleted === 1 && permTk.storageDeleted === 1 && permTk.driveTrashed === 1 &&
+    Array.isArray(permTk.warnings) && permTk.warnings.length === 0 &&
+    drvSingle.isTrashed() && window.__storage[delImgPath]?.deleted === true &&
+    window.__storage[doc1Path]?.deleted === false && window.__storage[rImgPath]?.deleted === false);
+  const orphanHist = ((await api('getRepairHistory', { q: 'วิธีแก้ของตั๋วที่จะลบถาวร' })).records || [])[0] || {};
+  ok('linked REPAIR_HISTORY preserved with null ticketId after permanent ticket delete',
+    orphanHist.id === delHistRec.id && orphanHist.ticketId === null && orphanHist.ticketCode === '' &&
+    orphanHist.detail === '' && orphanHist.pdfUrl === '');
+
+  // ลบ REPAIR_HISTORY รายการเดียวถาวร
+  ok('cannot permanently delete active history', (await api('permanentDeleteTrashItem', { type: 'history', id: delHistRec.id })).status === 'error');
+  await api('deleteRepairHistory', { historyId: delHistRec.id });
+  const permHist = await api('permanentDeleteTrashItem', { type: 'history', id: delHistRec.id });
+  ok('permanentDeleteTrashItem history deletes row', permHist.status === 'success' && permHist.deleted === 1);
+  ok('permanently deleted history gone from list and trash',
+    (await api('getRepairHistory', { q: 'วิธีแก้ของตั๋วที่จะลบถาวร' })).total === 0 &&
+    !(await api('getTrash', { type: 'history' })).items.some(x => x.id === delHistRec.id));
+
+  // 2) purgeExpiredTrash({ all: false }) ล้างเฉพาะรายการ > 30 วัน · purgeExpiredTrash({ all: true }) ล้างถังขยะทั้งหมด
+  const expTk = await api('createTicket', Object.assign({}, base, { issueDetail: 'ตั๋วหมดอายุ 31 วัน', imageData: img, imageType: 'image/jpeg' }), 'Ustaff005');
+  const expTkRow = ((await api('getMyTickets', {}, 'Ustaff005')).tickets || []).find(x => x.id === expTk.ticketId) || {};
+  const expImgPath = expTkRow.imageUrl.split('/public/fast-ticket-files/')[1];
+  const drvExpired = makeDriveMock('4DeFgHiJkLmNoPqRsTuVwXyZaBc');
+  window.__driveFilesById[drvExpired.getId()] = drvExpired;
+  await window.db.query('UPDATE "TICKET" SET "Doc_PDF_URL" = $1 WHERE "Ticket_ID" = $2',
+    ['https://drive.google.com/file/d/' + drvExpired.getId() + '/view', expTk.ticketId]);
+  await api('deleteTicket', { ticketId: expTk.ticketId });
+
+  const freshTk = await api('createTicket', Object.assign({}, base, { issueDetail: 'ตั๋วเพิ่งลบยังไม่หมดอายุ', imageData: img, imageType: 'image/jpeg' }), 'Ustaff005');
+  const freshTkRow = ((await api('getMyTickets', {}, 'Ustaff005')).tickets || []).find(x => x.id === freshTk.ticketId) || {};
+  const freshImgPath = freshTkRow.imageUrl.split('/public/fast-ticket-files/')[1];
+  await api('deleteTicket', { ticketId: freshTk.ticketId });
+
+  await api('addRepairHistory', { ticketId: r.ticketId, resolutionText: 'ประวัติหมดอายุ 31 วัน' });
+  const expHistId = ((await api('getRepairHistory', { q: 'ประวัติหมดอายุ 31 วัน' })).records[0] || {}).id;
+  await api('deleteRepairHistory', { historyId: expHistId });
+
+  await api('addRepairHistory', { ticketId: r.ticketId, resolutionText: 'ประวัติเพิ่งลบในถังขยะ' });
+  const freshHistId = ((await api('getRepairHistory', { q: 'ประวัติเพิ่งลบในถังขยะ' })).records[0] || {}).id;
+  await api('deleteRepairHistory', { historyId: freshHistId });
+
+  await window.db.query('UPDATE "TICKET" SET "Deleted_At" = NOW() - INTERVAL \'31 days\' WHERE "Ticket_ID" = $1', [expTk.ticketId]);
+  await window.db.query('UPDATE "REPAIR_HISTORY" SET "Deleted_At" = NOW() - INTERVAL \'31 days\' WHERE "History_ID" = $1', [expHistId]);
+
+  const purgeExpOnly = await api('purgeExpiredTrash', { all: false });
+  ok('purgeExpiredTrash(all:false) deletes only expired rows and files',
+    purgeExpOnly.status === 'success' && purgeExpOnly.all === false &&
+    purgeExpOnly.ticketsDeleted === 1 && purgeExpOnly.historyDeleted === 1 &&
+    purgeExpOnly.storageDeleted === 1 && purgeExpOnly.driveTrashed === 1 &&
+    drvExpired.isTrashed() && window.__storage[expImgPath]?.deleted === true &&
+    window.__storage[freshImgPath]?.deleted === false && window.__storage[doc1Path]?.deleted === false);
+  const afterExpTrash = await api('getTrash', { type: 'ticket' });
+  ok('fresh trash items remain after purgeExpiredTrash(all:false)',
+    afterExpTrash.counts.expiredTickets === 0 && afterExpTrash.counts.expiredHistory === 0 &&
+    afterExpTrash.counts.tickets >= 1 && afterExpTrash.counts.history === 1);
+
+  const purgeTrashAll = await api('purgeExpiredTrash', { all: true });
+  ok('purgeExpiredTrash(all:true) empties all trash without touching active files',
+    purgeTrashAll.status === 'success' && purgeTrashAll.all === true &&
+    purgeTrashAll.ticketsDeleted >= 1 && purgeTrashAll.historyDeleted === 1 &&
+    purgeTrashAll.storageDeleted === 1 &&
+    window.__storage[freshImgPath]?.deleted === true && window.__storage[doc1Path]?.deleted === false);
+  const afterEmptyTrash = await api('getTrash', { type: 'ticket' });
+  eq('trash counts all zero after empty', afterEmptyTrash.counts, { tickets: 0, history: 0, expiredTickets: 0, expiredHistory: 0 });
+
+  // 3) แยกล้างข้อมูลระบบ (purgeAllTickets): ทดสอบคำยืนยันผิด + scope 'history' / 'tickets' / 'all'
+  ok('wrong phrase rejected for scope history', (await api('purgeAllTickets', { scope: 'history', confirmText: 'ล้างตั๋วทั้งหมด' })).status === 'error');
+  ok('wrong phrase rejected for scope tickets', (await api('purgeAllTickets', { scope: 'tickets', confirmText: 'ล้างตั๋วทั้งหมด' })).status === 'error');
+  ok('wrong phrase rejected for scope all', (await api('purgeAllTickets', { scope: 'all', confirmText: 'ผิดคำ' })).status === 'error');
+
+  // scope 'history': ล้างเฉพาะ REPAIR_HISTORY + รีเซ็ต RH-1 · คง TICKET และไฟล์ใน Storage ไว้ทั้งหมด
+  const purgeHistOnly = await api('purgeAllTickets', { scope: 'history', confirmText: 'ล้างประวัติการซ่อม' });
+  ok('purgeAllTickets scope history succeeds without touching tickets or files',
+    purgeHistOnly.status === 'success' && purgeHistOnly.scope === 'history' &&
+    purgeHistOnly.ticketsDeleted === 0 && purgeHistOnly.historyDeleted > 0 &&
+    purgeHistOnly.storageDeleted === 0 && purgeHistOnly.driveTrashed === 0 &&
+    Array.isArray(purgeHistOnly.warnings) && purgeHistOnly.warnings.length === 0 &&
+    (await api('getRepairHistory', { page: 1, pageSize: 20 })).total === 0 &&
+    (await api('getBoard', { closedDays: 0, pages: { 1: 1, 2: 1, 3: 1 } })).columns.some(c => c.all > 0) &&
+    window.__storage[doc1Path]?.deleted === false && window.__storage[rImgPath]?.deleted === false);
+
+  await api('addRepairHistory', { ticketId: r.ticketId, resolutionText: 'ทดสอบ RH-1 หลังล้างประวัติ' });
+  const rhAfterPurge = ((await api('getRepairHistory', { page: 1, pageSize: 20 })).records || [])[0] || {};
+  ok('first repair history after history purge resets to RH-1', rhAfterPurge.id === 1 && rhAfterPurge.ticketId === r.ticketId);
+
+  // scope 'tickets': ล้างเฉพาะ TICKET + Storage + Drive + รีเซ็ต TK-1 · REPAIR_HISTORY ที่เหลือถูกตั้ง Ticket_ID = NULL
   const drvInFolder = makeDriveMock('1AbCdEfGhIjKlMnOpQrStUvWxYz');
   const drvInTicketUrl = makeDriveMock('2BcDeFgHiJkLmNoPqRsTuVwXyZa');
   window.__driveFolderFiles['1wQSNqJ0QHgm9hKaVf4sm0_fIXprEpSsc'] = [drvInFolder];
@@ -363,25 +567,37 @@ if (window.TARGET === 'worker') {
     ['https://drive.google.com/file/d/' + drvInTicketUrl.getId() + '/view']
   );
 
-  // จองเลขตั๋วล่วงหน้าไว้ก่อนล้างระบบ เพื่อทดสอบว่าหลังล้างระบบเลขจองเก่าถูกยกเลิกและเริ่มที่ TK-1 จริง
+  // จองเลขตั๋วล่วงหน้าไว้ก่อนล้าง เพื่อทดสอบว่าหลังล้างระบบเลขจองเก่าถูกยกเลิกและเริ่มที่ TK-1 จริง
   const preResv = await api('generateDocument', { name: 'คนจองค้าง', problem_type: 'เครือข่าย' }, 'Ustaff006');
   ok('pre-purge reserved doc > 1', preResv.status === 'success' && preResv.ticketId > 1);
+  ok('wrong phrase does not trash drive files',
+    (await api('purgeAllTickets', { scope: 'tickets', confirmText: 'ล้างประวัติการซ่อม' })).status === 'error' && !drvInFolder.isTrashed());
 
-  const purgeStaff = await api('purgeAllTickets', { confirmText: 'ล้างตั๋วทั้งหมด' }, 'Ustaff005');
-  ok('staff cannot purgeAllTickets', purgeStaff.status === 'error' && /ไม่มีสิทธิ์/.test(purgeStaff.message));
-  const purgeIt = await api('purgeAllTickets', { confirmText: 'ล้างตั๋วทั้งหมด' }, 'Uit');
-  ok('IT cannot purgeAllTickets', purgeIt.status === 'error' && /ไม่มีสิทธิ์/.test(purgeIt.message));
-  const purgeWrongPhrase = await api('purgeAllTickets', { confirmText: 'ผิดคำ' }, 'Uadmin');
-  ok('wrong confirm phrase rejected', purgeWrongPhrase.status === 'error' && !drvInFolder.isTrashed());
-
-  const purgeOk = await api('purgeAllTickets', { confirmText: 'ล้างตั๋วทั้งหมด' }, 'Uadmin');
-  ok('admin purgeAllTickets succeeds', purgeOk.status === 'success' &&
-    purgeOk.ticketsDeleted > 0 && purgeOk.historyDeleted > 0 &&
-    purgeOk.storageDeleted > 0 && purgeOk.driveTrashed === 2 &&
-    Array.isArray(purgeOk.warnings) && purgeOk.warnings.length === 0);
-  ok('storage files and drive files trashed after purge',
+  const purgeTkOnly = await api('purgeAllTickets', { scope: 'tickets', confirmText: 'ล้างรายการตั๋ว' });
+  ok('purgeAllTickets scope tickets deletes tickets and files while preserving history',
+    purgeTkOnly.status === 'success' && purgeTkOnly.scope === 'tickets' &&
+    purgeTkOnly.ticketsDeleted > 0 && purgeTkOnly.historyDeleted === 0 &&
+    purgeTkOnly.storageDeleted > 0 && purgeTkOnly.driveTrashed === 2 &&
+    Array.isArray(purgeTkOnly.warnings) && purgeTkOnly.warnings.length === 0 &&
     drvInFolder.isTrashed() && drvInTicketUrl.isTrashed() &&
-    Object.values(window.__storage).every(f => f.deleted));
+    Object.values(window.__storage).every(f => f.deleted) &&
+    (await api('getBoard', { closedDays: 0, pages: { 1: 1, 2: 1, 3: 1 } })).columns.every(c => c.all === 0));
+  const histAfterTkPurge = await api('getRepairHistory', { page: 1, pageSize: 20 });
+  ok('remaining repair history becomes orphaned after tickets purge',
+    histAfterTkPurge.total === 1 && histAfterTkPurge.records[0].id === 1 &&
+    histAfterTkPurge.records[0].ticketId === null && histAfterTkPurge.records[0].ticketCode === '');
+
+  const tkReset1 = await api('createTicket', Object.assign({}, base, { imageData: img, imageType: 'image/jpeg' }), 'Ustaff006');
+  ok('first ticket after tickets purge resets to TK-1', tkReset1.status === 'success' && tkReset1.ticketId === 1);
+
+  // scope 'all': ล้างทั้งตั๋ว + ประวัติ + ไฟล์ทั้งหมด พร้อมรีเซ็ต TK-1 และคง USER + Master Data
+  await api('addRepairHistory', { ticketId: tkReset1.ticketId, resolutionText: 'ทดสอบล้างทั้งหมด' });
+  const purgeOk = await api('purgeAllTickets', { scope: 'all', confirmText: 'ล้างตั๋วทั้งหมด' });
+  ok('admin purgeAllTickets scope all succeeds', purgeOk.status === 'success' &&
+    purgeOk.scope === 'all' &&
+    purgeOk.ticketsDeleted > 0 && purgeOk.historyDeleted > 0 &&
+    purgeOk.storageDeleted > 0 && Array.isArray(purgeOk.warnings) && purgeOk.warnings.length === 0);
+  ok('storage files trashed after purge all', Object.values(window.__storage).every(f => f.deleted));
 
   const postBoard = await api('getBoard', { closedDays: 0, pages: { 1: 1, 2: 1, 3: 1 } }, 'Uadmin');
   const postHistory = await api('getRepairHistory', { page: 1, pageSize: 20 }, 'Uadmin');
@@ -393,9 +609,9 @@ if (window.TARGET === 'worker') {
     postUsers.counts.all === S.users.length &&
     postMaster.offices.length === S.offices.length);
 
-  // ยืนยันว่าตั๋วใหม่หลังล้างระบบ (แม้ผู้ใช้ที่เคยจองเลขค้างไว้ก่อนล้าง) ต้องเริ่มที่ TK-1
+  // ยืนยันว่าตั๋วใหม่หลังล้างระบบต้องเริ่มที่ TK-1
   const afterPurgeTicket = await api('createTicket', base, 'Ustaff006');
-  ok('first ticket after purge resets to TK-1', afterPurgeTicket.status === 'success' && afterPurgeTicket.ticketId === 1);
+  ok('first ticket after purge all resets to TK-1', afterPurgeTicket.status === 'success' && afterPurgeTicket.ticketId === 1);
 }
 
 window.__testResult = { passes, fails };

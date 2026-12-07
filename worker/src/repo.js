@@ -6,7 +6,7 @@
    แก้/ลบ ใช้ RETURNING แล้วนับแถว (ไดรเวอร์แต่ละตัวรายงานจำนวนแถวที่แก้ไม่เหมือนกัน)
    ค่าที่ชนิดกำกวม (อยู่ใน SELECT list / ต่อด้วย ||) ใส่ ::int / ::text กำกับ — ไม่งั้น Postgres เดาเป็น text แล้ว insert ลงคอลัมน์ int ไม่ได้
    ============================================================================= */
-import { TICKET_STATUS, ROLE_DB_VALUE, ticketCode, num, str, iso } from './entities.js';
+import { TICKET_STATUS, ROLE_DB_VALUE, TRASH_RETENTION_DAYS, ticketCode, num, str, iso } from './entities.js';
 
 // ตัวสะสมพารามิเตอร์: p.add(ค่า) คืน "$n" ไปต่อใน SQL
 function params() {
@@ -38,7 +38,7 @@ function ticketSelect(withResolution, extraCol) {
       it."Full_Name" AS "Assignee_Name"` +
     (withResolution ? `,
       (SELECT rh."Resolution_Text" FROM "REPAIR_HISTORY" rh
-        WHERE rh."Ticket_ID" = t."Ticket_ID"
+        WHERE rh."Ticket_ID" = t."Ticket_ID" AND rh."Deleted_At" IS NULL
         ORDER BY rh."Created_Date" DESC LIMIT 1) AS "Resolution_Text"` : '') +
     (extraCol ? ',\n      ' + extraCol : '') + TICKET_FROM;
 }
@@ -318,13 +318,14 @@ const HISTORY_FROM = `
     LEFT JOIN "TICKET"         t ON t."Ticket_ID"    = rh."Ticket_ID"
     LEFT JOIN "USER"           u ON u."LINE_User_ID" = rh."Created_By"`;
 
+// กรองเฉพาะประวัติการซ่อมที่ยังไม่ถูกย้ายลงถังขยะ (Deleted_At IS NULL)
 // categoryId: 0 = ทุกหมวด · 'none' = ไม่มีหมวด (NULL) · ตัวเลข = หมวดนั้น
 function historyWhere(f, p) {
-  const w = [];
+  const w = ['rh."Deleted_At" IS NULL'];
   if (f.categoryId === 'none') w.push('rh."Category_ID" IS NULL');
   else if (f.categoryId) w.push(`rh."Category_ID" = ${p.add(f.categoryId)}::int`);
-  if (f.q) w.push(`concat_ws(' ', 'TK-' || rh."Ticket_ID", t."Issue_Detail", rh."Resolution_Text") ILIKE ${p.add(f.q)}::text`);
-  return w.length ? w.join(' AND ') : 'TRUE';
+  if (f.q) w.push(`concat_ws(' ', CASE WHEN rh."Ticket_ID" IS NOT NULL THEN 'TK-' || rh."Ticket_ID" END, t."Issue_Detail", rh."Resolution_Text") ILIKE ${p.add(f.q)}::text`);
+  return w.join(' AND ');
 }
 
 export async function countRepairHistory(db, f) {
@@ -333,11 +334,12 @@ export async function countRepairHistory(db, f) {
   return num(rows[0].n);
 }
 
-// ชิพหมวดหมู่: ยอดต่อหมวดของประวัติทั้งหมด (ไม่สนคำค้น) · id = null คือไม่มีหมวด
+// ชิพหมวดหมู่: ยอดต่อหมวดของประวัติทั้งหมดที่ยังไม่ถูกลบ (ไม่สนคำค้น) · id = null คือไม่มีหมวด
 export async function countRepairHistoryByCategory(db) {
   const rows = await db.q(
     'SELECT rh."Category_ID" AS id, c."Category_Name" AS name, COUNT(*)::int AS n' +
     ' FROM "REPAIR_HISTORY" rh LEFT JOIN "ISSUE_CATEGORY" c ON c."Category_ID" = rh."Category_ID"' +
+    ' WHERE rh."Deleted_At" IS NULL' +
     ' GROUP BY 1, 2 ORDER BY n DESC, 1');
   return rows.map((r) => ({ id: r.id === null || r.id === undefined ? null : num(r.id), name: str(r.name), n: num(r.n) }));
 }
@@ -354,11 +356,18 @@ export async function findRepairHistoryPage(db, f, size, offset) {
     ORDER BY rh."Created_Date" DESC, rh."History_ID" DESC
     LIMIT ${p.add(size)}::int OFFSET ${p.add(offset)}::int`, p.list);
   return rows.map((r) => {
-    const ticketId = num(r.Ticket_ID);
+    // กรณีตั๋วต้นฉบับถูกลบถาวร Ticket_ID จะเป็น null แต่ประวัติการซ่อมยังคงอยู่
+    const ticketId = r.Ticket_ID === null || r.Ticket_ID === undefined ? null : num(r.Ticket_ID);
     return {
-      id: num(r.History_ID), ticketId, ticketCode: ticketCode(ticketId),
-      category: str(r.Category_Name), detail: str(r.Issue_Detail), resolution: str(r.Resolution_Text),
-      pdfUrl: str(r.Doc_PDF_URL), author: str(r.Author_Name) || '-', createdAt: iso(r.Created_Date),
+      id: num(r.History_ID),
+      ticketId,
+      ticketCode: ticketId ? ticketCode(ticketId) : '',
+      category: str(r.Category_Name),
+      detail: ticketId ? str(r.Issue_Detail) : '',
+      resolution: str(r.Resolution_Text),
+      pdfUrl: ticketId ? str(r.Doc_PDF_URL) : '',
+      author: str(r.Author_Name) || '-',
+      createdAt: iso(r.Created_Date),
     };
   });
 }
@@ -374,13 +383,167 @@ export async function insertRepairHistoryFromTicket(db, ticketId, resolutionText
 }
 
 export async function updateRepairHistoryText(db, historyId, resolutionText) {
-  const rows = await db.q('UPDATE "REPAIR_HISTORY" SET "Resolution_Text" = $1::text WHERE "History_ID" = $2::int RETURNING 1', [resolutionText, historyId]);
+  const rows = await db.q(
+    'UPDATE "REPAIR_HISTORY" SET "Resolution_Text" = $1::text WHERE "History_ID" = $2::int AND "Deleted_At" IS NULL RETURNING 1',
+    [resolutionText, historyId],
+  );
   return rows.length;
 }
 
-export async function deleteRepairHistory(db, historyId) {
-  const rows = await db.q('DELETE FROM "REPAIR_HISTORY" WHERE "History_ID" = $1::int RETURNING 1', [historyId]);
+// ย้ายประวัติการซ่อมลงถังขยะ (soft delete — กู้คืนได้ภายใน 30 วัน)
+export async function deleteRepairHistory(db, historyId, byUserId) {
+  const rows = await db.q(
+    'UPDATE "REPAIR_HISTORY" SET "Deleted_At" = NOW(), "Deleted_By" = $2::text WHERE "History_ID" = $1::int AND "Deleted_At" IS NULL RETURNING 1',
+    [historyId, byUserId || null],
+  );
   return rows.length;
+}
+
+/* ---------------------------------------------------------------------------
+   TRASH (ถังขยะ 30 วัน — กู้คืนได้ก่อนครบกำหนดลบถาวร)
+   --------------------------------------------------------------------------- */
+
+// เงื่อนไขรายการที่อยู่ในถังขยะและยังไม่หมดอายุ (ภายใน TRASH_RETENTION_DAYS วัน)
+const TRASH_ACTIVE_SQL = (alias, p) =>
+  `${alias}."Deleted_At" IS NOT NULL AND ${alias}."Deleted_At" >= NOW() - make_interval(days => ${p.add(TRASH_RETENTION_DAYS)}::int)`;
+
+// ตารางที่รองรับในถังขยะ — ใช้ค่าคงที่เท่านั้นเพื่อกันชื่อตาราง/คอลัมน์หลุดจาก input
+const TRASH_TABLES = {
+  ticket:  { table: 'TICKET', idCol: 'Ticket_ID' },
+  history: { table: 'REPAIR_HISTORY', idCol: 'History_ID' },
+};
+
+// นับยอดรายการในถังขยะแยกตามแท็บและสถานะหมดอายุ (> 30 วัน)
+export async function countTrash(db) {
+  const rows = await db.q(`
+    SELECT
+      (SELECT COUNT(*) FILTER (WHERE "Deleted_At" IS NOT NULL AND "Deleted_At" >= NOW() - make_interval(days => $1::int)) FROM "TICKET")::int AS tickets,
+      (SELECT COUNT(*) FILTER (WHERE "Deleted_At" IS NOT NULL AND "Deleted_At" <  NOW() - make_interval(days => $1::int)) FROM "TICKET")::int AS expired_tickets,
+      (SELECT COUNT(*) FILTER (WHERE "Deleted_At" IS NOT NULL AND "Deleted_At" >= NOW() - make_interval(days => $1::int)) FROM "REPAIR_HISTORY")::int AS history,
+      (SELECT COUNT(*) FILTER (WHERE "Deleted_At" IS NOT NULL AND "Deleted_At" <  NOW() - make_interval(days => $1::int)) FROM "REPAIR_HISTORY")::int AS expired_history
+  `, [TRASH_RETENTION_DAYS]);
+  const r = rows[0];
+  return {
+    tickets: num(r.tickets),
+    history: num(r.history),
+    expiredTickets: num(r.expired_tickets),
+    expiredHistory: num(r.expired_history),
+  };
+}
+
+// ประกอบส่วน FROM / WHERE ของถังขยะให้ countTrashItems และ findTrashPage ใช้ร่วมกัน
+function trashQueryParts(type, q, p) {
+  if (type === 'history') {
+    const from = `
+      FROM "REPAIR_HISTORY" rh
+      LEFT JOIN "ISSUE_CATEGORY" c  ON c."Category_ID"   = rh."Category_ID"
+      LEFT JOIN "TICKET"         t  ON t."Ticket_ID"     = rh."Ticket_ID"
+      LEFT JOIN "USER"           u  ON u."LINE_User_ID"  = rh."Created_By"
+      LEFT JOIN "USER"           du ON du."LINE_User_ID" = rh."Deleted_By"`;
+    const w = [TRASH_ACTIVE_SQL('rh', p)];
+    if (q) {
+      w.push(`concat_ws(' ', 'RH-' || rh."History_ID", CASE WHEN rh."Ticket_ID" IS NOT NULL THEN 'TK-' || rh."Ticket_ID" END, t."Issue_Detail", rh."Resolution_Text", c."Category_Name", u."Full_Name", du."Full_Name") ILIKE ${p.add(q)}::text`);
+    }
+    return { from, where: w.join(' AND '), alias: 'rh', idCol: 'History_ID' };
+  }
+  const from = `
+    FROM "TICKET" t
+    LEFT JOIN "ISSUE_CATEGORY" c  ON c."Category_ID"   = t."Category_ID"
+    LEFT JOIN "EXCISE_OFFICE"  o  ON o."Office_ID"     = t."Office_ID"
+    LEFT JOIN "BRANCH"         b  ON b."Branch_ID"     = t."Branch_ID"
+    LEFT JOIN "USER"           u  ON u."LINE_User_ID"  = t."LINE_User_ID"
+    LEFT JOIN "USER"           du ON du."LINE_User_ID" = t."Deleted_By"`;
+  const w = [TRASH_ACTIVE_SQL('t', p)];
+  if (q) {
+    w.push(`concat_ws(' ', 'TK-' || t."Ticket_ID", t."Issue_Detail", u."Full_Name", b."Branch_Name", o."Office_Name", o."Province", c."Category_Name", du."Full_Name") ILIKE ${p.add(q)}::text`);
+  }
+  return { from, where: w.join(' AND '), alias: 't', idCol: 'Ticket_ID' };
+}
+
+export async function countTrashItems(db, type, q) {
+  const p = params();
+  const part = trashQueryParts(type, q, p);
+  const rows = await db.q(`SELECT COUNT(*)::int AS n ${part.from} WHERE ${part.where}`, p.list);
+  return num(rows[0].n);
+}
+
+export async function findTrashPage(db, type, q, size, offset) {
+  const p = params();
+  const part = trashQueryParts(type, q, p);
+  const retParam = p.add(TRASH_RETENTION_DAYS);
+  const expiryCols = `
+    ${part.alias}."Deleted_At", ${part.alias}."Deleted_By", du."Full_Name" AS "Deleted_By_Name",
+    (${part.alias}."Deleted_At" + make_interval(days => ${retParam}::int)) AS "Expires_At",
+    GREATEST(1, CEIL(EXTRACT(EPOCH FROM ((${part.alias}."Deleted_At" + make_interval(days => ${retParam}::int)) - NOW())) / 86400))::int AS "Days_Left"`;
+
+  const selectCols = type === 'history'
+    ? `rh."History_ID" AS id, rh."Ticket_ID", rh."Resolution_Text", c."Category_Name",
+       t."Issue_Detail", u."Full_Name" AS "Author_Name", ${expiryCols}`
+    : `t."Ticket_ID" AS id, t."Issue_Detail", c."Category_Name", o."Office_Name", b."Branch_Name",
+       u."Full_Name" AS "Reporter_Name", ${expiryCols}`;
+
+  const rows = await db.q(`
+    SELECT ${selectCols}
+    ${part.from}
+    WHERE ${part.where}
+    ORDER BY ${part.alias}."Deleted_At" DESC, id DESC
+    LIMIT ${p.add(size)}::int OFFSET ${p.add(offset)}::int`, p.list);
+
+  return rows.map((r) => {
+    const id = num(r.id);
+    const deletedBy = str(r.Deleted_By_Name) || str(r.Deleted_By) || '-';
+    if (type === 'history') {
+      const ticketId = r.Ticket_ID === null || r.Ticket_ID === undefined ? null : num(r.Ticket_ID);
+      return {
+        id,
+        code: 'RH-' + id,
+        ticketId,
+        ticketCode: ticketId ? ticketCode(ticketId) : '',
+        detail: ticketId ? str(r.Issue_Detail) : '',
+        resolution: str(r.Resolution_Text),
+        category: str(r.Category_Name),
+        author: str(r.Author_Name) || '-',
+        deletedAt: iso(r.Deleted_At),
+        deletedBy,
+        expiresAt: iso(r.Expires_At),
+        daysLeft: num(r.Days_Left),
+      };
+    }
+    return {
+      id,
+      code: ticketCode(id),
+      ticketId: id,
+      ticketCode: ticketCode(id),
+      detail: str(r.Issue_Detail),
+      category: str(r.Category_Name),
+      office: str(r.Office_Name),
+      branch: str(r.Branch_Name),
+      reporter: str(r.Reporter_Name) || '-',
+      deletedAt: iso(r.Deleted_At),
+      deletedBy,
+      expiresAt: iso(r.Expires_At),
+      daysLeft: num(r.Days_Left),
+    };
+  });
+}
+
+// กู้คืนรายการจากถังขยะ (เฉพาะที่ลบไม่เกิน 30 วัน) — คืน 'ok' | 'expired' | 'not_in_trash'
+export async function restoreTrashRow(db, type, id) {
+  const meta = TRASH_TABLES[type];
+  if (!meta) return 'not_in_trash';
+  return db.tx(async (tx) => {
+    const rows = await tx.q(`
+      SELECT "Deleted_At", ("Deleted_At" >= NOW() - make_interval(days => $2::int)) AS recoverable
+      FROM "${meta.table}" WHERE "${meta.idCol}" = $1::int`, [id, TRASH_RETENTION_DAYS]);
+    if (!rows.length || !rows[0].Deleted_At) return 'not_in_trash';
+    if (!rows[0].recoverable) return 'expired';
+    const upd = await tx.q(`
+      UPDATE "${meta.table}" SET "Deleted_At" = NULL, "Deleted_By" = NULL
+      WHERE "${meta.idCol}" = $1::int AND "Deleted_At" IS NOT NULL
+        AND "Deleted_At" >= NOW() - make_interval(days => $2::int)
+      RETURNING 1`, [id, TRASH_RETENTION_DAYS]);
+    return upd.length ? 'ok' : 'not_in_trash';
+  });
 }
 
 /* ---------------------------------------------------------------------------

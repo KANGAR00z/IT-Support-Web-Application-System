@@ -235,8 +235,7 @@ function updateTicketStatus(data) {
   });
 }
 
-// ยกเลิกงาน (Admin เท่านั้น) — soft delete: หายจากบอร์ด/แดชบอร์ด แต่แถวและ PDF ยังอยู่
-// PDF เป็นบันทึกข้อความฉบับจริงของราชการ จึงไม่ลบไฟล์ใน Drive
+// ยกเลิกงาน (Admin เท่านั้น) — soft delete: ย้ายลงถังขยะ 30 วัน (หายจากบอร์ด/แดชบอร์ด กู้คืนได้ก่อนครบ 30 วัน)
 function deleteTicket(data, auth) {
   const ticketId = toId_(data && data.ticketId);
   if (!ticketId) return fail_('ไม่ได้ระบุ ticketId');
@@ -245,7 +244,7 @@ function deleteTicket(data, auth) {
     if (softDeleteTicket_(conn, ticketId, auth.userId) === 0) {
       return fail_('ไม่พบตั๋ว ' + ticketCode_(ticketId) + ' หรือถูกยกเลิกไปแล้ว');
     }
-    return ok_({ message: 'ยกเลิกงาน ' + ticketCode_(ticketId) + ' แล้ว' });
+    return ok_({ message: 'ย้ายงาน ' + ticketCode_(ticketId) + ' ลงถังขยะแล้ว (เก็บไว้ ' + TRASH_RETENTION_DAYS + ' วัน)' });
   });
 }
 
@@ -360,14 +359,16 @@ function updateRepairHistory(data) {
   });
 }
 
-// ลบถาวร — ไม่กระทบตั๋วต้นฉบับ
-function deleteRepairHistory(data) {
+// ย้ายประวัติการซ่อมลงถังขยะ (soft delete — เก็บไว้ 30 วัน ไม่กระทบตั๋วต้นฉบับ)
+function deleteRepairHistory(data, auth) {
   const historyId = toId_(data && data.historyId);
   if (!historyId) return fail_('ไม่ได้ระบุ historyId');
 
   return withConn_(function (conn) {
-    if (deleteRepairHistory_(conn, historyId) === 0) return fail_('ไม่พบประวัติการซ่อม RH-' + historyId);
-    return ok_({ message: 'ลบประวัติการซ่อม RH-' + historyId + ' สำเร็จ' });
+    if (deleteRepairHistory_(conn, historyId, (auth && auth.userId) || '') === 0) {
+      return fail_('ไม่พบประวัติการซ่อม RH-' + historyId);
+    }
+    return ok_({ message: 'ย้ายประวัติการซ่อม RH-' + historyId + ' ลงถังขยะแล้ว (เก็บไว้ ' + TRASH_RETENTION_DAYS + ' วัน)' });
   });
 }
 
@@ -525,38 +526,171 @@ function deleteMasterItem(data) {
 }
 
 /* ---------------------------------------------------------------------------
-   PURGE ALL TICKETS (ล้างตั๋วทั้งหมดใน DB + Supabase Storage + Google Drive)
+   TRASH (ถังขยะ 30 วัน — Admin เท่านั้น)
    --------------------------------------------------------------------------- */
 
-// ขั้นตอนล้างข้อมูลทั้งหมด: ล้างใน DB ผ่าน Transaction ก่อน (พังแล้วไม่แตะไฟล์) -> รีเซ็ตเลขจอง -> ล้าง Storage และ Drive
-function executePurgeAllTickets_() {
+// ดึงรายการในถังขยะที่ยังไม่หมดอายุ (ภายใน 30 วัน) + ยอดคงเหลือทั้ง 2 แท็บและยอดหมดอายุ
+// ไม่แคชผ่าน cachedRead_ เพื่อให้นับถอยหลัง daysLeft และสถานะหมดอายุตรงตามเวลาจริงเสมอ
+function getTrash(data) {
+  data = data || {};
+  const rawType = cleanText_(data.type);
+  const type = rawType ? rawType : 'ticket';
+  if (type !== 'ticket' && type !== 'history') {
+    return fail_('ประเภทข้อมูลในถังขยะไม่ถูกต้อง (ต้องเป็น ticket หรือ history)');
+  }
+  const q = likePattern_(data.q);
+  const pg = pageArgs_(data);
+
+  return withConn_(function (conn) {
+    const counts = countTrash_(conn);
+    const total = q ? countTrashItems_(conn, type, q) : (type === 'history' ? counts.history : counts.tickets);
+    const page = clampPage_(pg.page, pg.size, total);
+    return ok_({
+      type: type,
+      items: findTrashPage_(conn, type, q, pg.size, (page - 1) * pg.size),
+      total: total,
+      page: page,
+      pageSize: pg.size,
+      retentionDays: TRASH_RETENTION_DAYS,
+      counts: counts
+    });
+  });
+}
+
+// กู้คืนตั๋วหรือประวัติการซ่อมที่อยู่ในถังขยะ (ทำได้เฉพาะรายการที่ยังไม่เกิน 30 วัน)
+function restoreTrashItem(data) {
+  const type = cleanText_(data && data.type);
+  const id = toId_(data && data.id);
+  if (type !== 'ticket' && type !== 'history') {
+    return fail_('ประเภทข้อมูลในถังขยะไม่ถูกต้อง (ต้องเป็น ticket หรือ history)');
+  }
+  if (!id) return fail_('ไม่ได้ระบุรหัสรายการที่จะกู้คืน');
+
+  return withTx_(function (conn) {
+    const status = restoreTrashRow_(conn, type, id);
+    if (status === 'not_in_trash') return fail_('ไม่พบรายการนี้ในถังขยะ');
+    if (status === 'expired') {
+      return fail_('รายการนี้เกินกำหนดเก็บในถังขยะ ' + TRASH_RETENTION_DAYS + ' วันแล้ว ไม่สามารถกู้คืนได้');
+    }
+    return ok_({
+      message: 'กู้คืน' + (type === 'ticket' ? 'งาน ' + ticketCode_(id) : 'ประวัติการซ่อม RH-' + id) + ' เรียบร้อยแล้ว',
+      type: type,
+      id: id
+    });
+  });
+}
+
+// ลบรายการในถังขยะแบบถาวรรายชิ้น (หากเป็นตั๋ว จะตามลบไฟล์ PDF/รูปของตั๋วใบนั้นเท่านั้น)
+function permanentDeleteTrashItem(data) {
+  const type = cleanText_(data && data.type);
+  const id = toId_(data && data.id);
+  if (type !== 'ticket' && type !== 'history') {
+    return fail_('ประเภทข้อมูลในถังขยะไม่ถูกต้อง (ต้องเป็น ticket หรือ history)');
+  }
+  if (!id) return fail_('ไม่ได้ระบุรหัสรายการที่จะลบถาวร');
+
   const dbTx = withTx_(function (conn) {
-    const urls = findAllTicketFileUrls_(conn);
-    const counts = purgeAllTicketsAndHistory_(conn);
+    const res = permanentDeleteTrashRow_(conn, type, id);
+    if (!res || res.deleted === 0) return fail_('ไม่พบรายการนี้ในถังขยะ');
+    return ok_({ deleted: res.deleted, urls: res.urls || [] });
+  });
+  if (!dbTx || dbTx.status === 'error') return dbTx || fail_('ลบรายการถาวรไม่สำเร็จ');
+
+  const fileRes = type === 'ticket' && dbTx.urls.length
+    ? deleteFilesByUrls_(dbTx.urls)
+    : { storageDeleted: 0, driveTrashed: 0, warnings: [] };
+
+  return ok_({
+    message: 'ลบ' + (type === 'ticket' ? 'งาน ' + ticketCode_(id) : 'ประวัติการซ่อม RH-' + id) + ' ถาวรเรียบร้อยแล้ว',
+    type: type,
+    id: id,
+    deleted: dbTx.deleted,
+    storageDeleted: fileRes.storageDeleted,
+    driveTrashed: fileRes.driveTrashed,
+    warnings: fileRes.warnings
+  });
+}
+
+// ล้างรายการในถังขยะ: purgeAll = false (เฉพาะที่หมดอายุ > 30 วัน) | true (ล้างทั้งหมดในถังขยะ)
+function executePurgeTrash_(purgeAll) {
+  const dbTx = withTx_(function (conn) {
+    const res = purgeExpiredTrashRows_(conn, purgeAll);
+    return ok_({
+      urls: res.urls || [],
+      ticketsDeleted: res.ticketsDeleted || 0,
+      historyDeleted: res.historyDeleted || 0
+    });
+  });
+  if (!dbTx || dbTx.status === 'error') return dbTx || fail_('ล้างข้อมูลในถังขยะไม่สำเร็จ');
+
+  const fileRes = dbTx.urls.length
+    ? deleteFilesByUrls_(dbTx.urls)
+    : { storageDeleted: 0, driveTrashed: 0, warnings: [] };
+
+  return ok_({
+    message: purgeAll
+      ? 'ล้างรายการในถังขยะทั้งหมดเรียบร้อยแล้ว'
+      : 'ล้างรายการในถังขยะที่หมดอายุเกิน ' + TRASH_RETENTION_DAYS + ' วันเรียบร้อยแล้ว',
+    all: !!purgeAll,
+    ticketsDeleted: dbTx.ticketsDeleted,
+    historyDeleted: dbTx.historyDeleted,
+    storageDeleted: fileRes.storageDeleted,
+    driveTrashed: fileRes.driveTrashed,
+    warnings: fileRes.warnings
+  });
+}
+
+function purgeExpiredTrash(data) {
+  const purgeAll = !!(data && data.all);
+  return executePurgeTrash_(purgeAll);
+}
+
+/* ---------------------------------------------------------------------------
+   PURGE ALL TICKETS (ล้างตั๋ว/ประวัติตามขอบเขตใน DB + Supabase Storage + Google Drive)
+   --------------------------------------------------------------------------- */
+
+// ขั้นตอนล้างข้อมูลตามขอบเขต ('tickets' | 'history' | 'all'):
+// ล้างใน DB ผ่าน Transaction ก่อน -> ถ้ารวมตั๋วด้วยค่อยรีเซ็ตเลขจองและล้าง Storage/Drive
+function executePurgeAllTickets_(scope) {
+  const target = PURGE_SCOPES[scope] ? scope : 'all';
+  const purgeTicketFiles = target === 'tickets' || target === 'all';
+
+  const dbTx = withTx_(function (conn) {
+    const urls = purgeTicketFiles ? findAllTicketFileUrls_(conn) : [];
+    const counts = purgeAllTicketsAndHistory_(conn, target);
     return ok_({ urls: urls, ticketsDeleted: counts.ticketsDeleted, historyDeleted: counts.historyDeleted });
   });
   if (!dbTx || dbTx.status === 'error') return dbTx || fail_('ล้างข้อมูลในฐานข้อมูลไม่สำเร็จ');
 
-  // เปลี่ยนเลขรอบจองตั๋วทันที เพื่อไม่ให้ใครส่งตั๋วด้วยเลขเก่าที่จองค้างไว้ก่อนล้างระบบ
-  bumpReserveEpoch_();
-
   let storageRes = { deleted: 0, errors: [] };
-  try {
-    storageRes = purgeStorageFiles_(dbTx.urls);
-  } catch (e) {
-    storageRes = { deleted: 0, errors: ['ล้างไฟล์ใน Supabase Storage ไม่สำเร็จ: ' + (e.message || e.toString())] };
-  }
-
   let driveRes = { trashed: 0, errors: [] };
-  try {
-    driveRes = purgeDriveFiles_(dbTx.urls);
-  } catch (e) {
-    driveRes = { trashed: 0, errors: ['ล้างไฟล์ใน Google Drive ไม่สำเร็จ: ' + (e.message || e.toString())] };
+
+  if (purgeTicketFiles) {
+    // เปลี่ยนเลขรอบจองตั๋วทันที เพื่อไม่ให้ใครส่งตั๋วด้วยเลขเก่าที่จองค้างไว้ก่อนล้างระบบ
+    bumpReserveEpoch_();
+
+    try {
+      storageRes = purgeStorageFiles_(dbTx.urls);
+    } catch (e) {
+      storageRes = { deleted: 0, errors: ['ล้างไฟล์ใน Supabase Storage ไม่สำเร็จ: ' + (e.message || e.toString())] };
+    }
+
+    try {
+      driveRes = purgeDriveFiles_(dbTx.urls);
+    } catch (e) {
+      driveRes = { trashed: 0, errors: ['ล้างไฟล์ใน Google Drive ไม่สำเร็จ: ' + (e.message || e.toString())] };
+    }
   }
 
   const warnings = [].concat(storageRes.errors || [], driveRes.errors || []);
+  const msgByScope = {
+    tickets: 'ล้างข้อมูลรายการตั๋วและไฟล์แนบทั้งหมดเรียบร้อยแล้ว',
+    history: 'ล้างข้อมูลประวัติการซ่อมทั้งหมดเรียบร้อยแล้ว',
+    all:     'ล้างข้อมูลตั๋วทั้งหมดเรียบร้อยแล้ว'
+  };
   return ok_({
-    message: 'ล้างข้อมูลตั๋วทั้งหมดเรียบร้อยแล้ว',
+    message: msgByScope[target],
+    scope: target,
     ticketsDeleted: dbTx.ticketsDeleted,
     historyDeleted: dbTx.historyDeleted,
     storageDeleted: storageRes.deleted,
@@ -565,24 +699,58 @@ function executePurgeAllTickets_() {
   });
 }
 
-// API สำหรับหน้า Admin -> ตั้งค่า (ACL บังคับเฉพาะ Admin และต้องส่งคำยืนยันตรงเป๊ะ)
+// API สำหรับหน้า Admin -> ตั้งค่า (ACL บังคับเฉพาะ Admin และต้องส่งคำยืนยันตรงกับขอบเขตที่เลือก)
 function purgeAllTickets(data) {
+  const scope = data && data.scope ? String(data.scope).trim() : 'all';
+  const cfg = PURGE_SCOPES[scope];
+  if (!cfg) return fail_('ขอบเขตการล้างข้อมูลไม่ถูกต้อง');
   const phrase = cleanText_(data && data.confirmText);
-  if (phrase !== PURGE_CONFIRM_TEXT) {
-    return fail_('กรุณาพิมพ์คำยืนยัน "' + PURGE_CONFIRM_TEXT + '" ให้ถูกต้อง');
+  if (phrase !== cfg.confirmText) {
+    return fail_('กรุณาพิมพ์คำยืนยัน "' + cfg.confirmText + '" ให้ถูกต้อง');
   }
-  return executePurgeAllTickets_();
+  return executePurgeAllTickets_(scope);
 }
 
 // ฟังก์ชันสำหรับสั่งล้างตั๋วทั้งหมดจากหน้า Google Apps Script Editor โดยตรง
 // วิธีใช้: เลือก resetAllTicketsManual จากเมนูฟังก์ชันด้านบนแล้วกด Run (ดูผลลัพธ์ใน Execution log)
 function resetAllTicketsManual() {
   try {
-    const res = executePurgeAllTickets_();
+    const res = executePurgeAllTickets_('all');
     if (res && res.status === 'success') bumpDataVersion_();
     if (typeof Logger !== 'undefined' && Logger.log) Logger.log(JSON.stringify(res, null, 2));
     return res;
   } finally {
     closeRequestConn_();
+  }
+}
+
+// ฟังก์ชันอัตโนมัติสำหรับล้างรายการในถังขยะที่หมดอายุเกิน 30 วัน (เรียกผ่าน Trigger รายวัน หรือกด Run เองใน Editor)
+function purgeExpiredTrashAuto() {
+  try {
+    const res = executePurgeTrash_(false);
+    if (res && res.status === 'success' && (res.ticketsDeleted > 0 || res.historyDeleted > 0)) {
+      bumpDataVersion_();
+    }
+    if (typeof Logger !== 'undefined' && Logger.log) Logger.log(JSON.stringify(res, null, 2));
+    return res;
+  } finally {
+    closeRequestConn_();
+  }
+}
+
+// ติดตั้ง Trigger ให้ purgeExpiredTrashAuto ทำงานอัตโนมัติทุกวันเวลา ~03:00 น. (กด Run ครั้งเดียวจาก GAS Editor)
+function installTrashAutoPurgeTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'purgeExpiredTrashAuto') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+  ScriptApp.newTrigger('purgeExpiredTrashAuto')
+    .timeBased()
+    .everyDays(1)
+    .atHour(3)
+    .create();
+  if (typeof Logger !== 'undefined' && Logger.log) {
+    Logger.log('ติดตั้ง Trigger ล้างถังขยะหมดอายุอัตโนมัติ (purgeExpiredTrashAuto) ทุกวันเวลา 03:00 น. เรียบร้อยแล้ว');
   }
 }

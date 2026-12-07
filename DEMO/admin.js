@@ -49,6 +49,7 @@ const VIEWS = {
   history:   { title:'ประวัติการแจ้งซ่อม', short:'ประวัติการแจ้งซ่อม', sub:'รวมประวัติและวิธีแก้ไขปัญหาจากตั๋วที่ปิดงานแล้ว' },
   users:     { title:'ผู้ใช้งาน (Users)', short:'ผู้ใช้งาน', sub:'จัดการบัญชีผู้ใช้งานและสิทธิ์การเข้าถึงระบบทั้งหมด' },
   master:    { title:'ข้อมูลหลัก (Master Data)', short:'ข้อมูลหลัก', sub:'พื้นที่ · สาขา · ส่วน · หมวดหมู่ปัญหา ที่ใช้ในฟอร์มแจ้งซ่อม' },
+  trash:     { title:'ถังขยะ (Trash)', short:'ถังขยะ', sub:'รายการที่ลบจะถูกเก็บไว้ 30 วันก่อนลบถาวร · เฉพาะแอดมิน' },
   settings:  { title:'ตั้งค่า (Settings)', short:'ตั้งค่า', sub:'เกี่ยวกับฉันและค่าตั้งต้นของแดชบอร์ด' },
 };
 
@@ -67,7 +68,37 @@ const roleOf = (r) => {
 const SEQ = ['--seq-1','--seq-2','--seq-3','--seq-4'];   // ramp 4 ขั้นของแผนที่ (0 ตั๋วใช้ --seq-0)
 const NO_PROV = 'ไม่ระบุพื้นที่';
 const DAY_MS = 86400000;
-const PURGE_CONFIRM_TEXT = 'ล้างตั๋วทั้งหมด';   // คำยืนยันก่อนล้างข้อมูลตั๋วทั้งหมด (ต้องตรงกับ gas/Entities.gs)
+const PURGE_CONFIRM_TEXT = 'ล้างตั๋วทั้งหมด';   // คำยืนยันค่าเริ่มต้น (ต้องตรงกับ gas/Entities.gs)
+// ขอบเขตการล้างข้อมูลระบบแยกส่วน/ทั้งหมด (คำยืนยัน confirmText ต้องตรงกับ PURGE_SCOPES ใน gas/Entities.gs)
+const PURGE_SCOPES = {
+  tickets: {
+    label: 'รายการตั๋ว + ไฟล์',
+    confirmText: 'ล้างรายการตั๋ว',
+    title: 'ยืนยันการล้างเฉพาะรายการตั๋วและไฟล์',
+    sub: 'รายการตั๋วและไฟล์ PDF/รูปแนบทั้งหมดจะถูกลบถาวร (ย้อนกลับไม่ได้)',
+    warn: 'เมื่อยืนยัน ระบบจะลบตั๋ว (TICKET) ทั้งหมดในฐานข้อมูล รีเซ็ตเลขรันเป็น TK-1, ลบไฟล์ใน Supabase Storage และย้ายไฟล์ใน Google Drive เดิมลงถังขยะ · ประวัติการซ่อม (REPAIR_HISTORY) จะยังคงอยู่ (ตัดการผูกกับตั๋วเดิม)',
+    btnLabel: 'ยืนยันล้างรายการตั๋ว',
+    doneTitle: 'ล้างรายการตั๋วและไฟล์แล้ว',
+  },
+  history: {
+    label: 'ประวัติการซ่อม',
+    confirmText: 'ล้างประวัติการซ่อม',
+    title: 'ยืนยันการล้างเฉพาะประวัติการซ่อม',
+    sub: 'บันทึกประวัติการซ่อมและวิธีแก้ไขทั้งหมดจะถูกลบถาวร (ย้อนกลับไม่ได้)',
+    warn: 'เมื่อยืนยัน ระบบจะลบประวัติการซ่อม (REPAIR_HISTORY) ทั้งหมดและรีเซ็ตเลขรันเป็น RH-1 · รายการตั๋ว (TICKET) และไฟล์ PDF/รูปแนบจะไม่ถูกกระทบ',
+    btnLabel: 'ยืนยันล้างประวัติการซ่อม',
+    doneTitle: 'ล้างประวัติการซ่อมแล้ว',
+  },
+  all: {
+    label: 'ทั้งหมด (ตั๋ว + ประวัติ + ไฟล์)',
+    confirmText: 'ล้างตั๋วทั้งหมด',
+    title: 'ยืนยันการล้างข้อมูลทั้งหมด',
+    sub: 'ข้อมูลตั๋ว ประวัติวิธีแก้ และไฟล์ใน Supabase Storage จะถูกลบถาวร (ย้อนกลับไม่ได้)',
+    warn: 'เมื่อยืนยัน ระบบจะลบตั๋ว (TICKET) และประวัติการซ่อม (REPAIR_HISTORY) ทั้งหมดในฐานข้อมูล รีเซ็ตเลขรันเป็น TK-1 และ RH-1, ลบไฟล์ใน Supabase Storage และย้ายไฟล์ใน Google Drive เดิมลงถังขยะ',
+    btnLabel: 'ยืนยันล้างข้อมูลทั้งหมด',
+    doneTitle: 'ล้างข้อมูลทั้งหมดแล้ว',
+  },
+};
 
 // พื้นหลังกับตัวอักษรต้องเป็นสีเดียวกัน (เฉด 100 คู่กับ 700) เหมือนอีกสามหมวด
 // พื้นส้ม + ตัวอักษรแดง อ่านเหมือนใส่ผิดมากกว่าตั้งใจเน้น
@@ -120,6 +151,17 @@ let historyLoaded = false;
 let historySearch = '';
 let historyCatFilter = 'all';    // 'all' | 'none' (ไม่มีหมวด) | Category_ID (string)
 let pendingHistoryEditId = null; // History_ID ที่กำลังแก้ไขใน historyEditModal
+// โมดูลถังขยะ (Trash 30 วัน · เฉพาะแอดมิน) — โหลดแบบ lazy เหมือนหน้าอื่น
+const TRASH_PAGE = 20;
+let trashType = 'ticket';        // 'ticket' | 'history'
+let trashItems = [];
+let trashPage = 1;
+let trashTotal = 0;
+let trashCounts = { tickets: 0, history: 0, expiredTickets: 0, expiredHistory: 0 };
+let trashLoaded = false;
+let trashSearch = '';
+let trashSeq = 0;
+let trashBusy = false;           // กันกดปุ่มลบถาวร/ล้างถังขยะซ้ำระหว่างรอ GAS
 // ticketId ที่รอกรอกวิธีแก้ไขใน closeModal ก่อนปิดงานจริง (ดู requestClose/finishClose)
 let pendingCloseId = null;
 // ---------- Settings ----------
@@ -168,8 +210,8 @@ function getAdminLiffId() {
    โหลดหน้าไหนไม่สำเร็จ = ซ่อนเนื้อหาหน้านั้นทั้งหมด (รวมข้อมูลเก่า/แคช) แล้วโชว์ไอคอน + สาเหตุ + คำแนะนำ
    (ftErrorState ใน common.js) — ข้อมูลเก่าที่ค้างจออาจทำให้เข้าใจผิดว่าเป็นปัจจุบัน
    ข้อความดิบพับไว้ใต้ "รายละเอียดสำหรับผู้ดูแลระบบ" — ในแอป LINE เปิด DevTools ไม่ได้ นี่คือทางเดียวที่จะรู้สาเหตุ */
-const VIEW_ERR_BOX = { board: 'viewBoard', dashboard: 'viewDashboard', users: 'viewUsers', history: 'viewHistory', master: 'viewMaster' };
-const ERR_EL = { board: 'boardError', dashboard: 'dashError', users: 'usersError', history: 'historyError', master: 'masterError' };
+const VIEW_ERR_BOX = { board: 'viewBoard', dashboard: 'viewDashboard', users: 'viewUsers', history: 'viewHistory', master: 'viewMaster', trash: 'viewTrash' };
+const ERR_EL = { board: 'boardError', dashboard: 'dashError', users: 'usersError', history: 'historyError', master: 'masterError', trash: 'trashError' };
 const viewErr = {};   // view -> Error ล่าสุดที่ยังไม่หาย (ใช้ตอนกลับมาออนไลน์ / สลับกลับมาหน้านี้)
 
 function showViewError(view, e, retry, opts) {
@@ -820,12 +862,12 @@ function renderTicketDrawer(t) {
   }));
 }
 
-// ---------- ยกเลิกงาน (Admin) — soft delete: หายจากบอร์ด/แดชบอร์ด แต่แถวและ PDF ยังอยู่ ----------
-// ไม่ทำ optimistic update: ยกเลิกแล้วย้อนเองไม่ได้จากหน้าเว็บ ต้องรอ backend ยืนยันก่อนเอาออก
+// ---------- ยกเลิกงาน (Admin) — soft delete: ย้ายลงถังขยะ 30 วันก่อนลบถาวร ----------
+// ไม่ทำ optimistic update: ต้องรอ backend ยืนยันก่อนเอาออกจากการ์ดบนบอร์ด
 async function cancelTicket(t) {
   const ok = await ftConfirm(
-    'งานจะหายจากตารางงานและแดชบอร์ด ผู้แจ้งจะเห็นสถานะ "ยกเลิกแล้ว" ในหน้าประวัติ\nข้อมูลและเอกสาร PDF ยังเก็บไว้ (ผู้ดูแลฐานข้อมูลกู้คืนได้)',
-    { title: `ยกเลิกงาน ${t.code}?`, confirmText: 'ยกเลิกงาน', danger: true, icon: 'trash-2' });
+    'งานนี้จะถูกย้ายลงถังขยะ (เก็บไว้ 30 วันก่อนลบถาวร) หายจากตารางงานและแดชบอร์ด โดยผู้แจ้งจะเห็นสถานะ "ยกเลิกแล้ว"\nแอดมินสามารถกู้คืนงานและเอกสาร PDF ได้จากเมนูถังขยะภายใน 30 วัน',
+    { title: `ย้ายงาน ${t.code} ลงถังขยะ?`, confirmText: 'ย้ายลงถังขยะ', danger: true, icon: 'trash-2' });
   if (!ok) return;
   boardWrites++;
   try {
@@ -834,8 +876,9 @@ async function cancelTicket(t) {
     const c = boardCols && boardCols[t.status];
     if (c) { c.tickets = c.tickets.filter(x => x.id !== t.id); c.total--; c.all--; }
     tickets = tickets.filter(x => x.id !== t.id);
+    trashLoaded = false;
     render();
-    ftToast(`ยกเลิกงาน ${t.code} แล้ว`, 'success');
+    ftToast(res.message || `ย้ายงาน ${t.code} ลงถังขยะแล้ว (เก็บไว้ 30 วัน)`, 'success');
     afterTicketWrite();
   } catch (e) {
     ftToast(e.message, 'error');
@@ -1783,10 +1826,13 @@ async function changeRole(userId, newRole) {
    ============================================================================= */
 
 function normalizeHistory(r) {
+  // ตั๋วต้นฉบับอาจถูกลบถาวรไปแล้ว (Ticket_ID = NULL) -> ห้ามประกอบเป็น "TK-0" หรือ "TK-null"
+  const hasTicket = r.ticketId != null && r.ticketId !== '' && Number(r.ticketId) > 0;
+  const code = r.ticketCode ? String(r.ticketCode).trim() : (hasTicket ? ('TK-' + r.ticketId) : '');
   return {
     id: r.id,
-    ticketId: r.ticketId,
-    ticketCode: r.ticketCode || ('TK-' + r.ticketId),
+    ticketId: hasTicket ? Number(r.ticketId) : null,
+    ticketCode: code,
     category: cleanCategory(r.category || '') || 'ไม่ระบุ',
     detail: r.detail || '',
     resolution: r.resolution || '',
@@ -1868,16 +1914,20 @@ function renderHistory() {
     const el = document.createElement('div');
     el.className = 'border rounded-xl p-4 transition-colors hover:bg-slate-50/60';
     el.style.borderColor = 'var(--grid)';
+    // กรณีตั๋วต้นฉบับถูกลบถาวรแล้ว (Ticket_ID = NULL) ให้แสดงป้ายกำกับชัดเจนแทนเลข TK-0
+    const ticketHeadHtml = a.ticketCode
+      ? `<span class="font-bold text-sm" style="color:var(--ink)">${escapeHtml(a.ticketCode)}</span>`
+      : `<span class="font-medium text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">ตั๋วต้นฉบับถูกลบแล้ว</span>`;
     el.innerHTML = `
       <div class="flex items-start justify-between gap-2 mb-1.5">
         <div class="flex items-center gap-2 flex-wrap">
-          <span class="font-bold text-sm" style="color:var(--ink)">${escapeHtml(a.ticketCode)}</span>
+          ${ticketHeadHtml}
           <span class="text-xs px-2 py-0.5 rounded-full ${catColor(a.category)}">${escapeHtml(a.category)}</span>
         </div>
         <div class="flex items-center gap-2 shrink-0">
           ${a.pdfUrl ? `<button data-pdf="${a.id}" class="text-xs text-brand-600 hover:underline whitespace-nowrap inline-flex items-center gap-1">${icon('file-text', 'w-3.5 h-3.5')}เอกสารต้นฉบับ</button>` : ''}
           <button data-edit="${a.id}" class="text-xs text-slate-500 hover:text-brand-600 min-h-[32px] px-1.5" title="แก้ไข" aria-label="แก้ไข">${icon('pencil')}</button>
-          <button data-del="${a.id}" class="text-xs text-slate-500 hover:text-red-600 min-h-[32px] px-1.5" title="ลบ" aria-label="ลบ">${icon('trash-2')}</button>
+          <button data-del="${a.id}" class="text-xs text-slate-500 hover:text-red-600 min-h-[32px] px-1.5" title="ย้ายลงถังขยะ" aria-label="ย้ายลงถังขยะ">${icon('trash-2')}</button>
         </div>
       </div>
       ${a.detail ? `<div class="text-xs mb-1.5" style="color:var(--ink-muted)">อาการ: ${escapeHtml(a.detail)}</div>` : ''}
@@ -1885,7 +1935,7 @@ function renderHistory() {
       <div class="text-xs mt-2" style="color:var(--ink-muted)">บันทึกโดย ${escapeHtml(a.author)} · ${timeAgo(a.createdAt)}</div>
     `;
     const pdfBtn = el.querySelector('[data-pdf]');
-    if (pdfBtn) pdfBtn.addEventListener('click', () => openPdf({ code:a.ticketCode, pdfUrl:a.pdfUrl }));
+    if (pdfBtn) pdfBtn.addEventListener('click', () => openPdf({ code: a.ticketCode || ('RH-' + a.id), pdfUrl: a.pdfUrl }));
     const editBtn = el.querySelector('[data-edit]');
     if (editBtn) editBtn.addEventListener('click', () => openHistoryEdit(a));
     const delBtn = el.querySelector('[data-del]');
@@ -1897,7 +1947,10 @@ function renderHistory() {
 // ---------- แก้ไขบันทึกประวัติการซ่อม ----------
 function openHistoryEdit(record) {
   pendingHistoryEditId = record.id;
-  $('historyEditTicketInfo').innerText = record.ticketCode + ' — ' + (record.detail || '(ไม่มีรายละเอียด)');
+  const ticketLabel = record.ticketCode || 'ตั๋วต้นฉบับถูกลบแล้ว';
+  $('historyEditTicketInfo').innerText = record.detail
+    ? `${ticketLabel} — ${record.detail}`
+    : ticketLabel;
   $('historyEditResolution').value = record.resolution;
   $('historyEditModal').classList.remove('hidden');
   $('historyEditResolution').focus();
@@ -1930,9 +1983,13 @@ async function saveHistoryEdit() {
   }
 }
 
-// ---------- ลบบันทึกประวัติการซ่อม ----------
+// ---------- ย้ายบันทึกประวัติการซ่อมลงถังขยะ (soft delete 30 วัน) ----------
 async function deleteHistoryRecord(record) {
-  if (!(await ftConfirm('ตั๋วต้นฉบับจะไม่ถูกกระทบ แต่วิธีแก้ไขปัญหานี้จะหายไปถาวร', { title: `ลบประวัติ ${record.ticketCode}?`, confirmText: 'ลบ', danger: true, icon: 'trash-2' }))) return;
+  const label = record.ticketCode || ('RH-' + record.id);
+  if (!(await ftConfirm(
+    'รายการนี้จะถูกย้ายลงถังขยะ (เก็บไว้ 30 วันก่อนลบถาวร) โดยตั๋วต้นฉบับจะไม่ถูกกระทบ และแอดมินสามารถกู้คืนได้จากเมนูถังขยะ',
+    { title: `ย้ายประวัติ ${label} ลงถังขยะ?`, confirmText: 'ย้ายลงถังขยะ', danger: true, icon: 'trash-2' }
+  ))) return;
 
   // optimistic remove
   const idx = historyRecords.findIndex(x => x.id === record.id);
@@ -1943,6 +2000,8 @@ async function deleteHistoryRecord(record) {
     const res = await callBackend('deleteRepairHistory', { historyId: record.id });
     if (!res || res.status !== 'success') throw new Error((res && res.message) || 'ลบไม่สำเร็จ');
     clearPageCache();
+    trashLoaded = false;
+    ftToast(res.message || `ย้ายประวัติ ${label} ลงถังขยะแล้ว (เก็บไว้ 30 วัน)`, 'success');
     // โหลดหน้านี้ใหม่: เติมช่องที่ว่างด้วยรายการจากหน้าถัดไป + ยอดชิพ/จำนวนหน้าใหม่
     // (ลบใบสุดท้ายของหน้าสุดท้าย server จะส่งหน้าก่อนหน้ามาแทนเอง)
     historyCats = null;
@@ -2170,6 +2229,295 @@ async function deleteMaster(type, row) {
 }
 
 /* =============================================================================
+   Trash (ถังขยะเก็บไว้ 30 วัน · Admin เท่านั้น)
+   - getTrash / restoreTrashItem ทำงานผ่าน Worker หรือ GAS ตามปกติ
+   - permanentDeleteTrashItem / purgeExpiredTrash / purgeAllTickets อยู่ใน FT_GAS_ONLY
+     เพราะต้องลบไฟล์แนบบน Supabase Storage และ Google Drive -> ต้องส่ง LINE ID Token สด
+   ============================================================================= */
+
+// ตัวช่วยเรียกคำสั่งผู้ดูแลระบบที่บังคับรันบน GAS พร้อม LINE ID Token สด (ไม่ใช้บัตรผ่าน ft1.)
+async function callGasAdminAction(action, data) {
+  const res = await ftCallBackend(action, data, null, { forceLineToken: true, noRelogin: true });
+  if (!res || res.status !== 'success') throw new Error((res && res.message) || 'ดำเนินการไม่สำเร็จ');
+  return res;
+}
+
+// แปลงข้อผิดพลาดจากคำสั่ง GAS-only ให้เข้าใจง่าย โดยเฉพาะกรณี LINE Token หมดอายุระหว่างถือบัตรผ่าน 8 ชม.
+function gasActionErrorMsg(e, fallback) {
+  if (isAuthError(e) || ftErrorKind(e) === 'nologin') {
+    setAuthExpired(true);
+    return 'คำสั่งนี้ต้องใช้เซสชัน LINE ที่ยังไม่หมดอายุ — กรุณากด "เข้าสู่ระบบใหม่" ที่แถบแจ้งเตือนด้านบน แล้วลองอีกครั้ง';
+  }
+  return (e && e.message) || fallback || 'ดำเนินการไม่สำเร็จ';
+}
+
+const trashParams = (page) => ({
+  type: trashType,
+  q: trashSearch.trim(),
+  page,
+  pageSize: TRASH_PAGE,
+});
+
+// โหลดรายการในถังขยะทีละหน้า (page ไม่ระบุ = หน้าปัจจุบัน)
+async function loadTrash(page) {
+  if (roleKnownNotAdmin()) return;
+  const seq = ++trashSeq;
+  const params = trashParams(page || trashPage);
+  if (!trashLoaded) $('trashList').innerHTML = ftSkeleton('card', 3);
+  else setBusy($('trashList'), true);
+  if ((await liffReady) === false) return;
+  let res;
+  try {
+    res = await fetchPage('getTrash', params);
+    if (seq !== trashSeq) return;
+  } catch (e) {
+    if (seq !== trashSeq) return;
+    setBusy($('trashList'), false);
+    showViewError('trash', e, () => loadTrash(), { title: { forbidden: 'หน้านี้สำหรับแอดมินเท่านั้น' } });
+    return;
+  }
+  clearViewError('trash');
+  trashItems = res.items || [];
+  trashTotal = Number(res.total) || 0;
+  trashPage = Number(res.page) || 1;
+  trashCounts = Object.assign({ tickets: 0, history: 0, expiredTickets: 0, expiredHistory: 0 }, res.counts || {});
+  trashLoaded = true;
+  setBusy($('trashList'), false);
+  renderTrash();
+  if (trashPage * TRASH_PAGE < trashTotal) prefetchPage('getTrash', trashParams(trashPage + 1));
+}
+
+function renderTrash() {
+  const cT = Number(trashCounts.tickets) || 0;
+  const cH = Number(trashCounts.history) || 0;
+  const expT = Number(trashCounts.expiredTickets) || 0;
+  const expH = Number(trashCounts.expiredHistory) || 0;
+  const expTotal = expT + expH;
+  const allTrashTotal = cT + cH + expTotal;
+
+  // อัปเดตแท็บประเภท (รายการตั๋ว / ประวัติการซ่อม) และตัวเลขยอดคงเหลือ
+  $('trashTicketCount').innerText = String(cT);
+  $('trashHistoryCount').innerText = String(cH);
+  [
+    [$('trashTabTicket'), 'ticket'],
+    [$('trashTabHistory'), 'history'],
+  ].forEach(([btn, key]) => {
+    if (!btn) return;
+    const on = trashType === key;
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    btn.className = 'px-3 py-1.5 min-h-[36px] rounded-lg text-xs inline-flex items-center gap-1.5 transition-colors ' +
+      (on ? 'font-semibold bg-white text-slate-900 shadow-sm' : 'font-medium text-slate-600 hover:text-slate-900');
+    const badge = btn.querySelector('span:last-child');
+    if (badge) {
+      badge.className = 'px-1.5 py-0.5 rounded-full text-[11px] tabular-nums ' +
+        (on ? 'bg-brand-50 text-brand-700' : 'bg-slate-200/70 text-slate-600');
+    }
+  });
+
+  // ปุ่มล้างรายการหมดอายุ (> 30 วัน) และปุ่มล้างถังขยะทั้งหมด
+  const expBtn = $('trashPurgeExpiredBtn');
+  const expBadge = $('trashExpiredBadge');
+  const expNote = $('trashExpiredNote');
+  const emptyBtn = $('trashEmptyBtn');
+  if (expBadge) {
+    expBadge.innerText = String(expTotal);
+    expBadge.classList.toggle('hidden', expTotal === 0);
+  }
+  if (expBtn) expBtn.disabled = trashBusy || expTotal === 0;
+  if (emptyBtn) emptyBtn.disabled = trashBusy || allTrashTotal === 0;
+  if (expNote) {
+    expNote.classList.toggle('hidden', expTotal === 0);
+    if (expTotal > 0) {
+      $('trashExpiredText').innerText =
+        `มีรายการที่เลยกำหนด 30 วันรอการล้างถาวร ${expTotal} รายการ (ตั๋ว ${expT} · ประวัติ ${expH}) — รายการเหล่านี้ไม่สามารถกู้คืนได้แล้ว กด "ล้างรายการหมดอายุ" เพื่อลบข้อมูลและไฟล์แนบออกจากระบบ`;
+    }
+  }
+
+  // แยกสถานะ "ถังขยะว่าง" ออกจาก "ค้นหาแล้วไม่พบ"
+  const activeCount = trashType === 'ticket' ? cT : cH;
+  const hasQuery = !!trashSearch.trim();
+  $('trashEmpty').classList.toggle('hidden', !(trashItems.length === 0 && !hasQuery && activeCount === 0));
+  $('trashNoMatch').classList.toggle('hidden', !(trashItems.length === 0 && (hasQuery || activeCount > 0)));
+  renderPager($('trashPager'), { page: trashPage, total: trashTotal, size: TRASH_PAGE, onGo: (p) => loadTrash(p) });
+
+  const box = $('trashList');
+  box.innerHTML = '';
+  trashItems.forEach(item => {
+    const code = item.code || (trashType === 'ticket' ? 'TK-' + item.id : 'RH-' + item.id);
+    const catName = cleanCategory(item.category || '');
+    const daysLeft = Math.max(1, Number(item.daysLeft) || 1);
+    const warnDays = daysLeft <= 5;
+    const dayCls = warnDays ? 'bg-amber-100 text-amber-800 border-amber-200' : 'bg-slate-100 text-slate-600 border-slate-200/80';
+
+    // เนื้อหาพรีวิวแยกตามประเภท (รายการตั๋ว vs ประวัติการซ่อม)
+    let previewHtml = '';
+    if (trashType === 'ticket') {
+      const org = ftShortOrg(item.branch || item.office || '');
+      const meta = [item.reporter ? 'ผู้แจ้ง: ' + item.reporter : '', org].filter(Boolean).join(' · ');
+      previewHtml = `
+        <p class="text-sm leading-relaxed break-words" style="color:var(--ink-2)">${escapeHtml(item.detail || '(ไม่มีรายละเอียด)')}</p>
+        ${meta ? `<div class="text-xs mt-1.5" style="color:var(--ink-muted)">${escapeHtml(meta)}</div>` : ''}`;
+    } else {
+      previewHtml = `
+        ${item.detail ? `<div class="text-xs mb-1" style="color:var(--ink-muted)">อาการ: ${escapeHtml(item.detail)}</div>` : ''}
+        <p class="text-sm leading-relaxed whitespace-pre-wrap break-words" style="color:var(--ink-2)">${escapeHtml(item.resolution || '(ไม่มีวิธีแก้ไข)')}</p>
+        ${item.author ? `<div class="text-xs mt-1.5" style="color:var(--ink-muted)">บันทึกโดย ${escapeHtml(item.author)}</div>` : ''}`;
+    }
+
+    const linkedTicketHtml = trashType === 'history'
+      ? (item.ticketCode
+          ? `<span class="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">${escapeHtml(item.ticketCode)}</span>`
+          : `<span class="text-xs font-medium px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">ตั๋วต้นฉบับถูกลบแล้ว</span>`)
+      : '';
+
+    const deletedInfo = [
+      `ลบโดย ${item.deletedBy || 'ไม่ทราบ'}`,
+      item.deletedAt ? ftDate(item.deletedAt) : '',
+      item.expiresAt ? `ลบถาวร ${ftDate(item.expiresAt, false)}` : '',
+    ].filter(Boolean).join(' · ');
+
+    const el = document.createElement('div');
+    el.className = 'border rounded-xl p-4 transition-colors hover:bg-slate-50/60';
+    el.style.borderColor = 'var(--grid)';
+    el.innerHTML = `
+      <div class="flex flex-wrap items-start justify-between gap-2.5 mb-2">
+        <div class="flex items-center gap-2 flex-wrap min-w-0">
+          <span class="font-bold text-sm" style="color:var(--ink)">${escapeHtml(code)}</span>
+          ${linkedTicketHtml}
+          ${catName ? `<span class="text-xs px-2 py-0.5 rounded-full ${catColor(catName)}">${escapeHtml(catName)}</span>` : ''}
+          <span class="inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full border ${dayCls}">
+            ${icon('clock', 'w-3 h-3')}เหลือ ${daysLeft} วัน
+          </span>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button data-trash-restore type="button"
+                  class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border border-brand-200 bg-brand-50/70 hover:bg-brand-100 text-brand-700 inline-flex items-center gap-1.5 transition-colors">
+            ${icon('rotate-ccw', 'w-3.5 h-3.5')}กู้คืน
+          </button>
+          <button data-trash-perm type="button"
+                  class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border border-red-200 bg-white hover:bg-red-50 text-red-600 inline-flex items-center gap-1.5 transition-colors">
+            ${icon('trash-2', 'w-3.5 h-3.5')}ลบถาวร
+          </button>
+        </div>
+      </div>
+      ${previewHtml}
+      <div class="text-xs mt-2.5 pt-2 border-t" style="border-color:var(--grid);color:var(--ink-muted)">${escapeHtml(deletedInfo)}</div>
+    `;
+    el.querySelector('[data-trash-restore]').addEventListener('click', () => doRestoreTrash(item));
+    el.querySelector('[data-trash-perm]').addEventListener('click', () => doPermanentDeleteTrash(item));
+    box.appendChild(el);
+  });
+}
+
+// กู้คืนรายการจากถังขยะกลับเข้าสู่ระบบปกติ
+async function doRestoreTrash(item) {
+  if (trashBusy) return;
+  const code = item.code || (trashType === 'ticket' ? 'TK-' + item.id : 'RH-' + item.id);
+  const msg = trashType === 'ticket'
+    ? `กู้คืนงาน ${code} กลับเข้าสู่ตารางงานและแดชบอร์ด?`
+    : `กู้คืนประวัติการซ่อม ${code} กลับเข้าสู่หน้าประวัติการแจ้งซ่อม?`;
+  if (!(await ftConfirm(msg, { title: `กู้คืน ${code}?`, confirmText: 'กู้คืน', icon: 'rotate-ccw' }))) return;
+
+  trashBusy = true;
+  setBusy($('trashList'), true);
+  try {
+    const res = await callBackend('restoreTrashItem', { type: trashType, id: item.id });
+    if (!res || res.status !== 'success') throw new Error((res && res.message) || 'กู้คืนไม่สำเร็จ');
+    clearPageCache();
+    clearViewCaches();
+    trashLoaded = false;
+    if (trashType === 'ticket') {
+      boardLoaded = false; dashLoaded = false; usersLoaded = false;
+    } else {
+      historyLoaded = false; historyCats = null;
+    }
+    ftToast(res.message || `กู้คืน ${code} เรียบร้อยแล้ว`, 'success');
+    await loadTrash();
+  } catch (e) {
+    if (isAuthError(e)) setAuthExpired(true);
+    ftToast('กู้คืนไม่สำเร็จ: ' + ((e && e.message) || 'ไม่ทราบสาเหตุ'), 'error');
+  } finally {
+    trashBusy = false;
+    setBusy($('trashList'), false);
+    renderTrash();
+  }
+}
+
+// ลบถาวรรายรายการ (FT_GAS_ONLY: ลบไฟล์แนบบน Storage และ Drive เฉพาะของรายการนี้ด้วย)
+async function doPermanentDeleteTrash(item) {
+  if (trashBusy) return;
+  const code = item.code || (trashType === 'ticket' ? 'TK-' + item.id : 'RH-' + item.id);
+  const msg = trashType === 'ticket'
+    ? `ลบตั๋ว ${code} พร้อมไฟล์ PDF และรูปแนบใน Storage/Drive ออกจากระบบอย่างถาวร (ไม่สามารถกู้คืนได้อีก)\n\nหมายเหตุ: ประวัติการซ่อมที่เคยบันทึกไว้จะยังคงอยู่`
+    : `ลบประวัติการซ่อม ${code} ออกจากระบบอย่างถาวร (ไม่สามารถกู้คืนได้อีก)`;
+  if (!(await ftConfirm(msg, { title: `ลบถาวร ${code}?`, confirmText: 'ลบถาวร', danger: true, icon: 'trash-2' }))) return;
+
+  trashBusy = true;
+  setBusy($('trashList'), true);
+  try {
+    const res = await callGasAdminAction('permanentDeleteTrashItem', { type: trashType, id: item.id });
+    clearPageCache();
+    clearViewCaches();
+    trashLoaded = false;
+    if (trashType === 'ticket') {
+      historyLoaded = false; historyCats = null; usersLoaded = false;
+    }
+    const warnNote = res.warnings && res.warnings.length ? ' (คำเตือน: ' + res.warnings.join('; ') + ')' : '';
+    ftToast((res.message || `ลบถาวร ${code} แล้ว`) + warnNote, 'success');
+    await loadTrash();
+  } catch (e) {
+    ftToast(gasActionErrorMsg(e, 'ลบถาวรไม่สำเร็จ'), 'error');
+  } finally {
+    trashBusy = false;
+    setBusy($('trashList'), false);
+    renderTrash();
+  }
+}
+
+// ล้างรายการหมดอายุ (> 30 วัน) หรือ ล้างถังขยะทั้งหมด (FT_GAS_ONLY)
+async function doPurgeExpiredTrash(purgeAll) {
+  if (trashBusy) return;
+  const title = purgeAll ? 'ล้างถังขยะทั้งหมด?' : 'ล้างรายการที่หมดอายุ (> 30 วัน)?';
+  const msg = purgeAll
+    ? 'ลบตั๋วและประวัติการซ่อมทั้งหมดที่อยู่ในถังขยะ (รวมไฟล์ PDF และรูปแนบใน Storage/Drive) อย่างถาวร ไม่สามารถกู้คืนได้อีก'
+    : 'ลบรายการที่อยู่ในถังขยะเกิน 30 วันทั้งหมด (รวมไฟล์ PDF และรูปแนบของตั๋วเหล่านั้น) อย่างถาวร · รายการที่ยังไม่ครบ 30 วันจะยังคงอยู่';
+  if (!(await ftConfirm(msg, { title, confirmText: purgeAll ? 'ล้างถังขยะทั้งหมด' : 'ล้างรายการหมดอายุ', danger: true, icon: 'trash-2' }))) return;
+
+  trashBusy = true;
+  renderTrash();
+  setBusy($('trashList'), true);
+  try {
+    const res = await callGasAdminAction('purgeExpiredTrash', { all: !!purgeAll });
+    clearPageCache();
+    clearViewCaches();
+    trashLoaded = false;
+    historyLoaded = false; historyCats = null; usersLoaded = false;
+    await loadTrash();
+
+    const lines = [
+      `• ลบตั๋วถาวร: ${Number(res.ticketsDeleted) || 0} รายการ`,
+      `• ลบประวัติการซ่อมถาวร: ${Number(res.historyDeleted) || 0} รายการ`,
+      `• ลบไฟล์ใน Supabase Storage: ${Number(res.storageDeleted) || 0} ไฟล์`,
+      `• ย้ายไฟล์ใน Google Drive ลงถังขยะ: ${Number(res.driveTrashed) || 0} ไฟล์`,
+    ];
+    if (res.warnings && res.warnings.length) {
+      lines.push('', 'คำเตือนเพิ่มเติม:', ...res.warnings.map(w => '- ' + w));
+    }
+    await ftAlert(lines.join('\n'), {
+      title: purgeAll ? 'ล้างถังขยะทั้งหมดแล้ว' : 'ล้างรายการที่หมดอายุแล้ว',
+      confirmText: 'รับทราบ',
+      icon: 'circle-check',
+    });
+  } catch (e) {
+    ftToast(gasActionErrorMsg(e, 'ล้างถังขยะไม่สำเร็จ'), 'error');
+  } finally {
+    trashBusy = false;
+    setBusy($('trashList'), false);
+    renderTrash();
+  }
+}
+
+/* =============================================================================
    Settings — เกี่ยวกับฉัน (ข้อมูลเจ้าหน้าที่) + ค่าตั้งต้นของแดชบอร์ด (เก็บใน localStorage ล้วนๆ)
    ============================================================================= */
 
@@ -2244,26 +2592,44 @@ function renderSettings() {
   `;
   $('settingsCopyIdBtn').addEventListener('click', () => ftCopy(currentStaffId, ' LINE User ID '));
   $('settingsLogoutBtn').addEventListener('click', doLogout);
-  // การ์ดล้างข้อมูลตั๋วแสดงเฉพาะบัญชีแอดมิน (Admin) เท่านั้น
+  // การ์ดถังขยะและพื้นที่อันตรายแสดงเฉพาะบัญชีแอดมิน (Admin) เท่านั้น
+  $('settingsTrashCard')?.classList.toggle('hidden', !isAdminUser());
   $('settingsDangerCard')?.classList.toggle('hidden', !isAdminUser());
 }
 
-// ---------- ล้างข้อมูลตั๋วทั้งหมด (Settings -> Admin เท่านั้น) ----------
+// ---------- ล้างข้อมูลระบบแยกส่วน/ทั้งหมด (Settings -> Admin เท่านั้น) ----------
 let purgeRunning = false;
+let activePurgeScope = 'all';
+
+function getActivePurgeCfg() {
+  return PURGE_SCOPES[activePurgeScope] || PURGE_SCOPES.all;
+}
 
 function syncPurgeBtn() {
   const input = $('purgeConfirmInput');
   const btn = $('purgeConfirmBtn');
   if (!input || !btn) return;
-  btn.disabled = purgeRunning || input.value.trim() !== PURGE_CONFIRM_TEXT;
+  btn.disabled = purgeRunning || input.value.trim() !== getActivePurgeCfg().confirmText;
 }
 
-function openPurgeModal() {
-  if (!isAdminUser()) { ftToast('เฉพาะแอดมินเท่านั้นที่ล้างข้อมูลตั๋วได้', 'error'); return; }
+function openPurgeModal(scope) {
+  if (!isAdminUser()) { ftToast('เฉพาะแอดมินเท่านั้นที่ล้างข้อมูลระบบได้', 'error'); return; }
+  activePurgeScope = (typeof scope === 'string' && PURGE_SCOPES[scope]) ? scope : 'all';
+  const cfg = getActivePurgeCfg();
   const input = $('purgeConfirmInput');
   const err = $('purgeFormError');
-  if (input) { input.value = ''; input.disabled = false; }
+  const btn = $('purgeConfirmBtn');
+  if ($('purgeModalTitleText')) $('purgeModalTitleText').innerText = cfg.title;
+  if ($('purgeModalSub')) $('purgeModalSub').innerText = cfg.sub;
+  if ($('purgeModalWarn')) $('purgeModalWarn').innerText = cfg.warn;
+  if ($('purgePhraseLabel')) $('purgePhraseLabel').innerText = cfg.confirmText;
+  if (input) {
+    input.value = '';
+    input.placeholder = cfg.confirmText;
+    input.disabled = false;
+  }
   if (err) { err.textContent = ''; err.classList.add('hidden'); }
+  if (btn) btn.innerHTML = icon('trash-2', 'w-4 h-4') + escapeHtml(cfg.btnLabel);
   syncPurgeBtn();
   $('purgeModal')?.classList.remove('hidden');
   input?.focus();
@@ -2276,13 +2642,15 @@ function closePurgeModal() {
 
 async function executePurgeTickets() {
   if (purgeRunning || !isAdminUser()) return;
+  const cfg = getActivePurgeCfg();
+  const scope = activePurgeScope;
   const input = $('purgeConfirmInput');
   const btn = $('purgeConfirmBtn');
   const cancelBtn = $('purgeCancelBtn');
   const errEl = $('purgeFormError');
   const phrase = input ? input.value.trim() : '';
-  if (phrase !== PURGE_CONFIRM_TEXT) {
-    if (errEl) { errEl.textContent = `กรุณาพิมพ์คำว่า "${PURGE_CONFIRM_TEXT}" ให้ถูกต้อง`; errEl.classList.remove('hidden'); }
+  if (phrase !== cfg.confirmText) {
+    if (errEl) { errEl.textContent = `กรุณาพิมพ์คำว่า "${cfg.confirmText}" ให้ถูกต้อง`; errEl.classList.remove('hidden'); }
     return;
   }
 
@@ -2298,15 +2666,22 @@ async function executePurgeTickets() {
 
   try {
     // บังคับใช้ LINE ID Token จริง (purgeAllTickets อยู่ที่ GAS เสมอ และต้องการการยืนยันตัวตนสดจาก LINE)
-    const res = await ftCallBackend('purgeAllTickets', { confirmText: phrase }, null, { forceLineToken: true, noRelogin: true });
-    if (!res || res.status !== 'success') throw new Error((res && res.message) || 'ล้างข้อมูลไม่สำเร็จ');
+    const res = await callGasAdminAction('purgeAllTickets', { scope, confirmText: phrase });
 
-    // ล้างแคชทั้งหมดในเครื่องเพื่อให้ทุกหน้าแสดงค่า 0 และเริ่มตั๋วใหม่ทันที
-    clearViewCaches();
+    // ล้างแคชในเครื่องเฉพาะส่วนที่เกี่ยวข้องตาม scope
     clearPageCache();
-    boardLoaded = false; dashLoaded = false; historyLoaded = false; usersLoaded = false;
-    boardCols = null; tickets = []; dashData = null; historyRecords = []; historyCats = null;
-    closeTicket();
+    trashLoaded = false;
+    if (scope === 'tickets' || scope === 'all') {
+      clearViewCaches();
+      boardLoaded = false; dashLoaded = false; usersLoaded = false;
+      boardCols = null; tickets = []; dashData = null;
+      closeTicket();
+      // ล้างเฉพาะตั๋วจะมีผลให้ REPAIR_HISTORY.Ticket_ID กลายเป็น NULL -> โหลดหน้าประวัติใหม่ด้วย
+      historyLoaded = false; historyCats = null;
+    }
+    if (scope === 'history' || scope === 'all') {
+      historyLoaded = false; historyRecords = []; historyCats = null;
+    }
 
     purgeRunning = false;
     if (input) input.disabled = false;
@@ -2314,21 +2689,23 @@ async function executePurgeTickets() {
     if (btn) btn.innerHTML = origHtml;
     closePurgeModal();
 
-    const lines = [
-      `• ลบตั๋วในฐานข้อมูล: ${Number(res.ticketsDeleted) || 0} รายการ (รีเซ็ตเลขเริ่มที่ TK-1)`,
-      `• ลบประวัติการซ่อม (REPAIR_HISTORY): ${Number(res.historyDeleted) || 0} รายการ`,
-      `• ลบไฟล์ใน Supabase Storage: ${Number(res.storageDeleted) || 0} ไฟล์`,
-      `• ย้ายไฟล์ใน Google Drive ลงถังขยะ: ${Number(res.driveTrashed) || 0} ไฟล์`,
-    ];
+    const lines = [];
+    if (scope === 'tickets' || scope === 'all') {
+      lines.push(`• ลบตั๋วในฐานข้อมูล: ${Number(res.ticketsDeleted) || 0} รายการ (รีเซ็ตเลขเริ่มที่ TK-1)`);
+    }
+    if (scope === 'history' || scope === 'all') {
+      lines.push(`• ลบประวัติการซ่อม (REPAIR_HISTORY): ${Number(res.historyDeleted) || 0} รายการ (รีเซ็ตเลขเริ่มที่ RH-1)`);
+    }
+    if (scope === 'tickets' || scope === 'all') {
+      lines.push(`• ลบไฟล์ใน Supabase Storage: ${Number(res.storageDeleted) || 0} ไฟล์`);
+      lines.push(`• ย้ายไฟล์ใน Google Drive ลงถังขยะ: ${Number(res.driveTrashed) || 0} ไฟล์`);
+    }
     if (res.warnings && res.warnings.length) {
       lines.push('', 'คำเตือนเพิ่มเติม:', ...res.warnings.map(w => '- ' + w));
     }
-    await ftAlert(lines.join('\n'), { title: 'ล้างข้อมูลตั๋วทั้งหมดแล้ว', confirmText: 'รับทราบ', icon: 'circle-check' });
+    await ftAlert(lines.join('\n'), { title: cfg.doneTitle, confirmText: 'รับทราบ', icon: 'circle-check' });
   } catch (e) {
-    const msg = isAuthError(e)
-      ? 'คำสั่งนี้ต้องใช้เซสชัน LINE ที่ยังไม่หมดอายุ — กรุณากด "เข้าสู่ระบบใหม่" ที่แถบแจ้งเตือนด้านบน แล้วลองอีกครั้ง'
-      : ((e && e.message) || 'ล้างข้อมูลไม่สำเร็จ');
-    if (isAuthError(e)) setAuthExpired(true);
+    const msg = gasActionErrorMsg(e, 'ล้างข้อมูลไม่สำเร็จ');
     if (errEl) { errEl.textContent = msg; errEl.classList.remove('hidden'); }
     ftToast(msg, 'error');
   } finally {
@@ -2355,16 +2732,18 @@ function clearLocalAuthState() {
   clearPageCache();
   // รีเซ็ตสถานะในหน่วยความจำทั้งหมดและยกเลิกคำขอที่อาจค้างอยู่
   authCheckSeq++;
-  boardSeq++; dashSeq++; usersSeq++; historySeq++;
+  boardSeq++; dashSeq++; usersSeq++; historySeq++; trashSeq++;
   authAuthorized = false;
   currentStaff = '';
   currentStaffId = '';
   staffPicUrl = '';
   staffProfile = null;
   liffError = '';
-  boardLoaded = false; dashLoaded = false; usersLoaded = false; historyLoaded = false; masterLoaded = false;
+  boardLoaded = false; dashLoaded = false; usersLoaded = false; historyLoaded = false; masterLoaded = false; trashLoaded = false;
   boardCols = null; tickets = []; boardCats = [];
   dashData = null; users = []; historyRecords = []; historyCats = null;
+  trashItems = []; trashTotal = 0; trashPage = 1; trashSearch = '';
+  trashCounts = { tickets: 0, history: 0, expiredTickets: 0, expiredHistory: 0 };
   masterData = emptyMaster();
   Object.keys(viewErr).forEach(k => clearViewError(k));
   setStale('board', false);
@@ -2613,17 +2992,21 @@ function initSettingsForm() {
 const roleKnownNotAdmin = () => !!staffProfile && !isAdminUser();
 function applyRoleUI() {
   const hide = roleKnownNotAdmin();
+  const admin = isAdminUser();
   document.querySelectorAll('.nav-item[data-view="users"]').forEach(a => a.classList.toggle('hidden', hide));
-  $('settingsDangerCard')?.classList.toggle('hidden', !isAdminUser());
+  $('navTrash')?.classList.toggle('hidden', !admin);
+  $('settingsTrashCard')?.classList.toggle('hidden', !admin);
+  $('settingsDangerCard')?.classList.toggle('hidden', !admin);
   // #tabBar ใช้ flex + flex-1 ทำให้ปุ่มที่เหลือกระจายความกว้างเท่ากันอัตโนมัติเมื่อซ่อนเมนูผู้ใช้งาน (ไม่ต้องสลับ grid-cols)
   // สลับกลับบอร์ดเฉพาะตอนผ่านสิทธิ์และเปิดคอนโซลแล้วเท่านั้น เพื่อไม่ให้ยิงโหลดบอร์ดก่อนผ่าน Auth Gate
-  if (authAuthorized && hide && currentView === 'users') switchView('board');
+  if (authAuthorized && ((hide && currentView === 'users') || (!admin && currentView === 'trash'))) switchView('board');
 }
 
 function switchView(v) {
   if (v === 'kb') v = 'history';   // รองรับค่าที่เบราว์เซอร์เคยจำไว้ก่อนเปลี่ยนชื่อ view -> history
   if (!VIEWS[v]) v = 'board';   // กันค่าเพี้ยนใน localStorage (เช่นจากเวอร์ชันอนาคต) ทำหน้า crash
   if (v === 'users' && roleKnownNotAdmin()) v = 'board';   // จำหน้าผู้ใช้งานไว้ตอนยังเป็นแอดมิน
+  if (v === 'trash' && !isAdminUser()) v = 'board';        // ถังขยะเปิดเฉพาะแอดมินเท่านั้น
   currentView = v;
   $('viewBoard').classList.toggle('hidden', v !== 'board');
   $('boardTools').classList.toggle('hidden', v !== 'board');   // แถบกรองอยู่นอก #viewBoard ต้องซ่อนเอง
@@ -2631,6 +3014,7 @@ function switchView(v) {
   $('viewHistory').classList.toggle('hidden', v !== 'history');
   $('viewUsers').classList.toggle('hidden', v !== 'users');
   $('viewMaster').classList.toggle('hidden', v !== 'master');
+  $('viewTrash')?.classList.toggle('hidden', v !== 'trash');
   $('viewSettings').classList.toggle('hidden', v !== 'settings');
   $('viewTitle').innerHTML = `<span class="md:hidden">${VIEWS[v].short}</span><span class="hidden md:inline">${VIEWS[v].title}</span>`;
   if (v !== 'board') closeTicket();
@@ -2644,6 +3028,7 @@ function switchView(v) {
   if (v === 'history')   { historyLoaded ? renderHistory() : loadHistory(); }
   if (v === 'users')     { usersLoaded ? renderUsers() : loadUsers(); }
   if (v === 'master')    { masterLoaded ? renderMaster() : loadMaster(); }
+  if (v === 'trash')     { trashLoaded ? renderTrash() : loadTrash(); }
   if (v === 'settings')  renderSettings();
 }
 
@@ -2658,6 +3043,7 @@ function reloadView(v) {
   if (v === 'users')     return loadUsers();
   if (v === 'history')   { historyCats = null; return loadHistory(); }
   if (v === 'master')    return loadMaster();
+  if (v === 'trash')     return loadTrash();
   if (v === 'dashboard') return loadDashboard();
   if (v === 'settings')  return loadMyProfile();
   loadBoard();
@@ -2726,12 +3112,31 @@ $('masterCancelBtn').addEventListener('click', closeMasterModal);
 $('masterSaveBtn').addEventListener('click', saveMaster);
 $('masterName').addEventListener('keydown', (e) => { if (e.key === 'Enter') saveMaster(); });
 $('masterModal').addEventListener('click', (e) => { if (e.target === $('masterModal')) closeMasterModal(); });
-$('purgeTicketsBtn')?.addEventListener('click', openPurgeModal);
+// ปุ่มเปิดหน้าต่างล้างข้อมูลระบบทั้ง 3 ขอบเขต (tickets / history / all)
+document.querySelectorAll('[data-purge-scope]').forEach(b =>
+  b.addEventListener('click', () => openPurgeModal(b.dataset.purgeScope)));
 $('purgeCancelBtn')?.addEventListener('click', closePurgeModal);
 $('purgeConfirmBtn')?.addEventListener('click', executePurgeTickets);
 $('purgeConfirmInput')?.addEventListener('input', syncPurgeBtn);
 $('purgeConfirmInput')?.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('purgeConfirmBtn').disabled) executePurgeTickets(); });
 $('purgeModal')?.addEventListener('click', (e) => { if (e.target === $('purgeModal')) closePurgeModal(); });
+// เหตุการณ์ของหน้าถังขยะ (Trash 30 วัน · แท็บประเภท / ค้นหา / ล้างหมดอายุ / ล้างทั้งหมด / เปิดจากหน้าตั้งค่า)
+$('settingsOpenTrashBtn')?.addEventListener('click', () => switchView('trash'));
+[$('trashTabTicket'), $('trashTabHistory')].forEach(b => b?.addEventListener('click', () => {
+  const next = b.dataset.trashType;
+  if (!next || next === trashType) return;
+  trashType = next;
+  trashPage = 1;
+  renderTrash();
+  loadTrash(1);
+}));
+$('trashSearchInput')?.addEventListener('input', debounced((e) => {
+  if (e.target.value.trim() === trashSearch.trim()) return;
+  trashSearch = e.target.value;
+  loadTrash(1);
+}, 400));
+$('trashPurgeExpiredBtn')?.addEventListener('click', () => doPurgeExpiredTrash(false));
+$('trashEmptyBtn')?.addEventListener('click', () => doPurgeExpiredTrash(true));
 
 // หมุนจอ/ย่อขยายหน้าต่าง: กราฟเส้นคำนวณ viewBox จากความกว้างจริง ต้องวาดใหม่
 // (การ์ด/ตารางเป็น CSS ล้วน ปรับเองอยู่แล้ว) — debounce กันวาดรัวตอนลากขอบหน้าต่าง

@@ -7,7 +7,7 @@
    ไม่มีแคชผลอ่านแบบ GAS: Hyperdrive ต่อ DB ใกล้ๆ แต่ละ query ~ไม่กี่สิบ ms และไม่ต้องห่วงข้อมูลค้าง
    ============================================================================= */
 import {
-  API_VERSION, TICKET_STATUS, ROLE_DB_VALUE, STALE_PAGE_MSG,
+  API_VERSION, TICKET_STATUS, ROLE_DB_VALUE, STALE_PAGE_MSG, TRASH_RETENTION_DAYS,
   toId, cleanText, isTicketStatus, ticketCode, pageArgs, clampPage, likePattern, ok, fail,
 } from './entities.js';
 import * as R from './repo.js';
@@ -77,14 +77,14 @@ export async function updateTicketStatus(data, auth, db) {
   return ok({ message: 'อัปเดตสถานะ ' + ticketCode(ticketId) + ' เป็น ' + status });
 }
 
-// ยกเลิกงาน (Admin) — soft delete
+// ยกเลิกงาน (Admin) — soft delete (เก็บไว้ในถังขยะ 30 วัน)
 export async function deleteTicket(data, auth, db) {
   const ticketId = toId(data && data.ticketId);
   if (!ticketId) return fail('ไม่ได้ระบุ ticketId');
   if (await R.softDeleteTicket(db, ticketId, auth.userId) === 0) {
     return fail('ไม่พบตั๋ว ' + ticketCode(ticketId) + ' หรือถูกยกเลิกไปแล้ว');
   }
-  return ok({ message: 'ยกเลิกงาน ' + ticketCode(ticketId) + ' แล้ว' });
+  return ok({ message: 'ย้ายงาน ' + ticketCode(ticketId) + ' ลงถังขยะแล้ว (เก็บไว้ ' + TRASH_RETENTION_DAYS + ' วัน)' });
 }
 
 /* ---------------------------------------------------------------------------
@@ -170,8 +170,42 @@ export async function updateRepairHistory(data, auth, db) {
 export async function deleteRepairHistory(data, auth, db) {
   const historyId = toId(data && data.historyId);
   if (!historyId) return fail('ไม่ได้ระบุ historyId');
-  if (await R.deleteRepairHistory(db, historyId) === 0) return fail('ไม่พบประวัติการซ่อม RH-' + historyId);
-  return ok({ message: 'ลบประวัติการซ่อม RH-' + historyId + ' สำเร็จ' });
+  if (await R.deleteRepairHistory(db, historyId, auth.userId) === 0) return fail('ไม่พบประวัติการซ่อม RH-' + historyId);
+  return ok({ message: 'ย้ายประวัติการซ่อม RH-' + historyId + ' ลงถังขยะแล้ว (เก็บไว้ ' + TRASH_RETENTION_DAYS + ' วัน)' });
+}
+
+/* ---------------------------------------------------------------------------
+   TRASH (ถังขยะ 30 วัน — เฉพาะ Admin)
+   --------------------------------------------------------------------------- */
+
+// แสดงรายการในถังขยะ (แยกแท็บ ticket | history พร้อมยอดรวมและยอดที่หมดอายุ > 30 วัน)
+export async function getTrash(data, auth, db) {
+  data = data || {};
+  const rawType = cleanText(data.type).toLowerCase();
+  if (rawType && rawType !== 'ticket' && rawType !== 'history') {
+    return fail('ประเภทข้อมูลในถังขยะไม่ถูกต้อง');
+  }
+  const type = rawType === 'history' ? 'history' : 'ticket';
+  const q = likePattern(data.q);
+  const pg = pageArgs(data);
+  const counts = await R.countTrash(db);
+  const total = q ? await R.countTrashItems(db, type, q) : (type === 'history' ? counts.history : counts.tickets);
+  const page = clampPage(pg.page, pg.size, total);
+  const items = await R.findTrashPage(db, type, q, pg.size, (page - 1) * pg.size);
+  return ok({ type, items, total, page, pageSize: pg.size, retentionDays: TRASH_RETENTION_DAYS, counts });
+}
+
+// กู้คืนรายการที่ถูกลบไม่เกิน 30 วัน (Admin เท่านั้น)
+export async function restoreTrashItem(data, auth, db) {
+  const type = cleanText(data && data.type).toLowerCase();
+  const id = toId(data && data.id);
+  if (type !== 'ticket' && type !== 'history') return fail('ประเภทข้อมูลในถังขยะไม่ถูกต้อง');
+  if (!id) return fail('ไม่ได้ระบุรหัสรายการที่จะกู้คืน');
+  const status = await R.restoreTrashRow(db, type, id);
+  const code = type === 'history' ? 'RH-' + id : ticketCode(id);
+  if (status === 'not_in_trash') return fail('ไม่พบรายการนี้ในถังขยะ (' + code + ')');
+  if (status === 'expired') return fail('รายการ ' + code + ' เกินกำหนดเก็บในถังขยะ ' + TRASH_RETENTION_DAYS + ' วันแล้ว กู้คืนไม่ได้');
+  return ok({ type, id, message: 'กู้คืนรายการ ' + code + ' เรียบร้อยแล้ว' });
 }
 
 /* ---------------------------------------------------------------------------

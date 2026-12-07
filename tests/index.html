@@ -30,8 +30,9 @@ CREATE TABLE "TICKET" ("Ticket_ID" serial PRIMARY KEY, "Created_Date" timestampt
   "Status" smallint NOT NULL CHECK ("Status" BETWEEN 1 AND 3), "IT_In_Charge" varchar(50) REFERENCES "USER",
   "Branch_ID" int REFERENCES "BRANCH", "Dept_ID" int REFERENCES "DEPARTMENT", "Deleted_At" timestamptz, "Deleted_By" varchar(50) REFERENCES "USER",
   "Contact_Phone" varchar(30));
-CREATE TABLE "REPAIR_HISTORY" ("History_ID" serial PRIMARY KEY, "Ticket_ID" int NOT NULL REFERENCES "TICKET", "Category_ID" int REFERENCES "ISSUE_CATEGORY",
-  "Resolution_Text" text NOT NULL, "Created_Date" timestamptz DEFAULT now(), "Created_By" varchar(50) NOT NULL REFERENCES "USER");
+CREATE TABLE "REPAIR_HISTORY" ("History_ID" serial PRIMARY KEY, "Ticket_ID" int REFERENCES "TICKET" ON DELETE SET NULL, "Category_ID" int REFERENCES "ISSUE_CATEGORY",
+  "Resolution_Text" text NOT NULL, "Created_Date" timestamptz DEFAULT now(), "Created_By" varchar(50) NOT NULL REFERENCES "USER",
+  "Deleted_At" timestamptz, "Deleted_By" varchar(50) REFERENCES "USER");
 `);
 
 // ---------- seed (deterministic) — also kept in JS so tests can compute expected values ----------
@@ -154,6 +155,12 @@ window.CacheService = { getScriptCache: () => ({ get: k => cache[k] ?? null, put
   putAll: (o) => Object.assign(cache, o), getAll: (ks) => Object.fromEntries(ks.filter(k => k in cache).map(k => [k, cache[k]])) }) };
 const TEST_SUPABASE_URL = 'https://test-proj.supabase.co';
 const TEST_SUPABASE_KEY = 'sb_secret_test_key';   // กุญแจแบบใหม่ (ไม่ใช่ JWT) — Supabase จริงรับเฉพาะ header apikey
+// จำลอง ScriptApp สำหรับฟังก์ชันตั้งเวลาใน GAS (installTrashAutoPurgeTrigger)
+window.ScriptApp = {
+  getProjectTriggers: () => [],
+  deleteTrigger: () => {},
+  newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create: () => {} }) }) }) }),
+};
 window.PropertiesService = {
   getScriptProperties: () => ({
     getProperty: (k) => {
