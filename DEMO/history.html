@@ -123,7 +123,7 @@
 
       <!-- แผงสรุปสถานะและตัวกรอง: ใช้ทั้งจุดสี + ไอคอน Lucide + ข้อความ (ไม่ใช้สีอย่างเดียวในการสื่อความหมาย) -->
       <div class="grid grid-cols-3 gap-2.5" role="group" aria-label="กรองตามสถานะ">
-        <button type="button" data-status="1" aria-pressed="false" class="kpi-tile ft-card p-3 text-left sm:text-center cursor-pointer">
+        <button type="button" data-status="1" aria-pressed="false" class="kpi-tile ft-card ft-press p-3 text-left sm:text-center cursor-pointer">
           <div class="flex items-center sm:justify-center gap-1.5 text-xs font-medium text-slate-600">
             <span class="w-2 h-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true"></span>
             <span data-icon="clock" data-icon-class="w-3.5 h-3.5 text-amber-600 hidden min-[380px]:inline"></span>
@@ -131,7 +131,7 @@
           </div>
           <div id="kpiOpen" class="text-xl sm:text-2xl font-semibold text-slate-900 mt-1 tabular-nums">0</div>
         </button>
-        <button type="button" data-status="2" aria-pressed="false" class="kpi-tile ft-card p-3 text-left sm:text-center cursor-pointer">
+        <button type="button" data-status="2" aria-pressed="false" class="kpi-tile ft-card ft-press p-3 text-left sm:text-center cursor-pointer">
           <div class="flex items-center sm:justify-center gap-1.5 text-xs font-medium text-slate-600">
             <span class="w-2 h-2 rounded-full bg-blue-600 shrink-0" aria-hidden="true"></span>
             <span data-icon="wrench" data-icon-class="w-3.5 h-3.5 text-blue-600 hidden min-[380px]:inline"></span>
@@ -139,7 +139,7 @@
           </div>
           <div id="kpiProg" class="text-xl sm:text-2xl font-semibold text-slate-900 mt-1 tabular-nums">0</div>
         </button>
-        <button type="button" data-status="3" aria-pressed="false" class="kpi-tile ft-card p-3 text-left sm:text-center cursor-pointer">
+        <button type="button" data-status="3" aria-pressed="false" class="kpi-tile ft-card ft-press p-3 text-left sm:text-center cursor-pointer">
           <div class="flex items-center sm:justify-center gap-1.5 text-xs font-medium text-slate-600">
             <span class="w-2 h-2 rounded-full bg-emerald-600 shrink-0" aria-hidden="true"></span>
             <span data-icon="circle-check" data-icon-class="w-3.5 h-3.5 text-emerald-600 hidden min-[380px]:inline"></span>
@@ -170,14 +170,14 @@
   <!-- แจ้งซ่อมเรื่องใหม่ได้จากหน้านี้เลย (10% Primary Accent CTA) -->
   <div id="newBar" class="bg-white/95 backdrop-blur border-t px-4 pt-3 shrink-0 shadow-[0_-4px_20px_rgba(15,23,42,0.06)] safe-b" style="border-color:var(--ft-line)">
     <div class="app-w">
-      <a id="newTicketLink" href="index.html" class="w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-semibold text-base rounded-xl flex items-center justify-center gap-2 min-h-[52px] shadow-md shadow-brand-600/20 transition-colors">
+      <a id="newTicketLink" href="index.html" class="ft-press w-full bg-brand-600 hover:bg-brand-700 active:bg-brand-800 text-white font-semibold text-base rounded-xl flex items-center justify-center gap-2 min-h-[52px] shadow-md shadow-brand-600/20 transition-colors">
         <span data-icon="plus" data-icon-class="w-5 h-5"></span>แจ้งซ่อมใหม่
       </a>
     </div>
   </div>
 
-  <div id="pdfModal" class="hidden fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-0 sm:p-4">
-    <div class="bg-white rounded-none sm:rounded-2xl w-full max-w-3xl h-[100dvh] sm:h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
+  <div id="pdfModal" class="hidden ft-overlay fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-[1px] flex items-center justify-center p-0 sm:p-4">
+    <div class="ft-panel bg-white rounded-none sm:rounded-2xl w-full max-w-3xl h-[100dvh] sm:h-[85dvh] flex flex-col overflow-hidden shadow-2xl">
       <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b" style="border-color:var(--ft-line)">
         <div class="font-semibold text-slate-900 flex items-center gap-2 min-w-0"><span data-icon="file-text" data-icon-class="w-5 h-5 text-brand-600"></span> <span id="pdfTitle" class="truncate">เอกสาร</span></div>
         <div class="flex items-center gap-1 shrink-0">
@@ -336,33 +336,35 @@
         const el = document.createElement('div');
         el.className = 'ft-card overflow-hidden transition-shadow hover:shadow-md';
 
-        let detailHtml = '';
-        if (isExpanded) {
-          const safeImgUrl = ftSafeHttpUrl(t.imageUrl);
-          const thumb = ftDriveThumb(safeImgUrl, 600);
-          detailHtml = `
-            <div id="tk-detail-${t.id}" class="px-4 pb-4 space-y-3 border-t border-slate-100 pt-3.5">
-              <div class="rounded-xl bg-slate-50/80 border border-slate-200/70 px-3.5 py-2 divide-y divide-slate-200/60">
-                ${detailRow('แจ้งเมื่อ', escapeHtml(ftDate(t.createdAt)))}
-                ${detailRow('รับเรื่องเมื่อ', t.acceptedAt ? escapeHtml(ftDate(t.acceptedAt)) + (t.assignee ? ' · ' + escapeHtml(t.assignee) : '') : '')}
-                ${detailRow('เสร็จเมื่อ', t.closedAt ? escapeHtml(ftDate(t.closedAt)) : '')}
-                ${!t.acceptedAt ? detailRow('ผู้รับผิดชอบ', t.assignee ? escapeHtml(t.assignee) : '') : ''}
-                ${detailRow('สังกัด', escapeHtml(t.branch || t.office || ''))}
-                ${detailRow('ส่วน', escapeHtml(t.department || ''))}
+        // เตรียมแผงรายละเอียดแบบพับเก็บลื่นด้วย CSS Grid Accordion (.ft-acc)
+        const safeImgUrl = ftSafeHttpUrl(t.imageUrl);
+        const thumb = ftDriveThumb(safeImgUrl, 600);
+        const detailHtml = `
+          <div id="tk-detail-${t.id}" class="ft-acc ${isExpanded ? 'is-open' : ''}">
+            <div class="ft-acc-inner">
+              <div class="px-4 pb-4 space-y-3 border-t border-slate-100 pt-3.5">
+                <div class="rounded-xl bg-slate-50/80 border border-slate-200/70 px-3.5 py-2 divide-y divide-slate-200/60">
+                  ${detailRow('แจ้งเมื่อ', escapeHtml(ftDate(t.createdAt)))}
+                  ${detailRow('รับเรื่องเมื่อ', t.acceptedAt ? escapeHtml(ftDate(t.acceptedAt)) + (t.assignee ? ' · ' + escapeHtml(t.assignee) : '') : '')}
+                  ${detailRow('เสร็จเมื่อ', t.closedAt ? escapeHtml(ftDate(t.closedAt)) : '')}
+                  ${!t.acceptedAt ? detailRow('ผู้รับผิดชอบ', t.assignee ? escapeHtml(t.assignee) : '') : ''}
+                  ${detailRow('สังกัด', escapeHtml(t.branch || t.office || ''))}
+                  ${detailRow('ส่วน', escapeHtml(t.department || ''))}
+                </div>
+                ${t.resolution ? `
+                  <div class="rounded-xl bg-emerald-50/80 border border-emerald-200/70 px-3.5 py-2.5">
+                    <div class="text-xs font-semibold text-emerald-800 flex items-center gap-1.5 mb-1">${icon('circle-check', 'w-4 h-4 text-emerald-600')}วิธีแก้ไขโดยเจ้าหน้าที่ IT</div>
+                    <div class="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">${escapeHtml(t.resolution)}</div>
+                  </div>` : ''}
+                ${thumb && safeImgUrl ? `
+                  <a href="${escapeHtml(safeImgUrl)}" target="_blank" rel="noopener noreferrer" class="block space-y-1.5">
+                    <img src="${escapeHtml(thumb)}" alt="รูปที่แนบตอนแจ้ง" loading="lazy" onerror="this.remove()" class="w-full max-h-56 object-cover rounded-xl border border-slate-200 bg-slate-100">
+                    <span class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700">${icon('camera', 'w-4 h-4')}รูปที่แนบตอนแจ้ง · เปิดดูขนาดเต็ม${icon('external-link', 'w-3.5 h-3.5')}</span>
+                  </a>` : ''}
+                ${t.pdfUrl ? `<button type="button" data-pdf="${t.id}" class="ft-press inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 bg-brand-50 border border-brand-200 hover:bg-brand-100 rounded-xl px-3.5 min-h-[40px] transition-colors">${icon('file-text', 'w-4 h-4')}ดูบันทึกข้อความ (PDF)</button>` : ''}
               </div>
-              ${t.resolution ? `
-                <div class="rounded-xl bg-emerald-50/80 border border-emerald-200/70 px-3.5 py-2.5">
-                  <div class="text-xs font-semibold text-emerald-800 flex items-center gap-1.5 mb-1">${icon('circle-check', 'w-4 h-4 text-emerald-600')}วิธีแก้ไขโดยเจ้าหน้าที่ IT</div>
-                  <div class="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">${escapeHtml(t.resolution)}</div>
-                </div>` : ''}
-              ${thumb && safeImgUrl ? `
-                <a href="${escapeHtml(safeImgUrl)}" target="_blank" rel="noopener noreferrer" class="block space-y-1.5">
-                  <img src="${escapeHtml(thumb)}" alt="รูปที่แนบตอนแจ้ง" loading="lazy" onerror="this.remove()" class="w-full max-h-56 object-cover rounded-xl border border-slate-200 bg-slate-100">
-                  <span class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700">${icon('camera', 'w-4 h-4')}รูปที่แนบตอนแจ้ง · เปิดดูขนาดเต็ม${icon('external-link', 'w-3.5 h-3.5')}</span>
-                </a>` : ''}
-              ${t.pdfUrl ? `<button type="button" data-pdf="${t.id}" class="inline-flex items-center gap-1.5 text-sm font-semibold text-brand-700 bg-brand-50 border border-brand-200 hover:bg-brand-100 rounded-xl px-3.5 min-h-[40px] transition-colors">${icon('file-text', 'w-4 h-4')}ดูบันทึกข้อความ (PDF)</button>` : ''}
-            </div>`;
-        }
+            </div>
+          </div>`;
 
         el.innerHTML = `
           <button type="button" class="ticket-header w-full text-left px-4 py-3.5 hover:bg-slate-50/60 active:bg-slate-50 transition-colors cursor-pointer" aria-expanded="${isExpanded}" ${isExpanded ? `aria-controls="tk-detail-${t.id}"` : ''}>
@@ -376,19 +378,43 @@
                 <span class="w-1.5 h-1.5 rounded-full ${st.dot}" aria-hidden="true"></span>${st.text}
               </span>
             </div>
-            <p class="text-sm text-slate-700 leading-relaxed ${isExpanded ? '' : 'line-clamp-2'}">${escapeHtml(t.detail)}</p>
+            <p class="ticket-detail-preview text-sm text-slate-700 leading-relaxed ${isExpanded ? '' : 'line-clamp-2'}">${escapeHtml(t.detail)}</p>
             ${stepper(t)}
             <div class="text-xs text-slate-500 mt-2.5 flex items-center gap-1.5">
               ${icon('clock', 'w-3.5 h-3.5')} แจ้งเมื่อ ${escapeHtml(ftWhen(t.createdAt))}
-              <span class="ml-auto inline-flex items-center gap-0.5 font-medium text-slate-600">${isExpanded ? 'ซ่อน' : 'ดูรายละเอียด'}${icon('chevron-up', 'w-4 h-4 transition-transform ' + (isExpanded ? '' : 'rotate-180'))}</span>
+              <span class="ml-auto inline-flex items-center gap-0.5 font-medium text-slate-600"><span class="ticket-toggle-text">${isExpanded ? 'ซ่อน' : 'ดูรายละเอียด'}</span><span class="ticket-chevron inline-flex">${icon('chevron-up', 'w-4 h-4 transition-transform duration-200 ' + (isExpanded ? '' : 'rotate-180'))}</span></span>
             </div>
           </button>
           ${detailHtml}
         `;
 
-        el.querySelector('.ticket-header').addEventListener('click', () => {
-          expandedId = expandedId === t.id ? null : t.id;
-          renderTickets();
+        // สลับเปิด-ปิดใน DOM เดิมโดยไม่วาดรายการใหม่ เพื่อให้แอนิเมชันกาง/หุบทำงานลื่น
+        const headerBtn = el.querySelector('.ticket-header');
+        headerBtn.addEventListener('click', () => {
+          const nextOpen = expandedId !== t.id;
+          list.querySelectorAll('.ft-acc.is-open').forEach(openAcc => {
+            const card = openAcc.parentElement;
+            if (!card || card === el) return;
+            openAcc.classList.remove('is-open');
+            const prevBtn = card.querySelector('.ticket-header');
+            if (prevBtn) {
+              prevBtn.setAttribute('aria-expanded', 'false');
+              prevBtn.removeAttribute('aria-controls');
+            }
+            card.querySelector('.ticket-detail-preview')?.classList.add('line-clamp-2');
+            const prevTxt = card.querySelector('.ticket-toggle-text');
+            if (prevTxt) prevTxt.textContent = 'ดูรายละเอียด';
+            card.querySelector('.ticket-chevron svg')?.classList.add('rotate-180');
+          });
+          expandedId = nextOpen ? t.id : null;
+          el.querySelector('.ft-acc')?.classList.toggle('is-open', nextOpen);
+          headerBtn.setAttribute('aria-expanded', String(nextOpen));
+          if (nextOpen) headerBtn.setAttribute('aria-controls', `tk-detail-${t.id}`);
+          else headerBtn.removeAttribute('aria-controls');
+          el.querySelector('.ticket-detail-preview')?.classList.toggle('line-clamp-2', !nextOpen);
+          const lbl = el.querySelector('.ticket-toggle-text');
+          if (lbl) lbl.textContent = nextOpen ? 'ซ่อน' : 'ดูรายละเอียด';
+          el.querySelector('.ticket-chevron svg')?.classList.toggle('rotate-180', !nextOpen);
         });
 
         const pdfBtn = el.querySelector('[data-pdf]');
@@ -415,9 +441,9 @@
       $('pdfTitle').innerText = t.code;
       ftShowPdf($('pdfFrame'), safeUrl);
       $('pdfOpen').href = safeUrl;
-      $('pdfModal').classList.remove('hidden');
+      ftOpenOverlay($('pdfModal'));
     }
-    function closePdf() { $('pdfModal').classList.add('hidden'); ftClearPdf($('pdfFrame')); }
+    function closePdf() { ftCloseOverlay($('pdfModal'), () => ftClearPdf($('pdfFrame'))); }
     $('pdfOpen').addEventListener('click', (e) => ftOpenExternalLink(e, $('pdfOpen').getAttribute('href')));
     $('pdfClose').addEventListener('click', closePdf);
     $('pdfModal').addEventListener('click', (e) => { if (e.target === $('pdfModal')) closePdf(); });

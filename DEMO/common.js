@@ -335,20 +335,65 @@ function ftToast(message, type, ms) {
   }
 }
 
+// ตรวจว่าผู้ใช้เปิดโหมดลดภาพเคลื่อนไหวบนอุปกรณ์ไว้หรือไม่
+function ftReducedMotion() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+// เปิด Modal/Drawer/Fullscreen Overlay พร้อมแอนิเมชันเข้า (อ่านระดับ reduced-motion ให้อัตโนมัติ)
+function ftOpenOverlay(el) {
+  if (!el) return;
+  if (el._ftCloseTimer) { clearTimeout(el._ftCloseTimer); el._ftCloseTimer = null; }
+  el.classList.remove('hidden', 'ft-closing');
+  if (ftReducedMotion()) {
+    el.classList.add('ft-open');
+    return;
+  }
+  const show = () => { if (!el.classList.contains('hidden')) el.classList.add('ft-open'); };
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(show);
+  else show();
+}
+
+// ปิด Modal/Drawer พร้อมแอนิเมชันออกที่ไวกว่าตอนเปิด (exit-faster-than-enter) แล้วค่อยซ่อน DOM
+function ftCloseOverlay(el, onClosed) {
+  if (!el) return;
+  if (el._ftCloseTimer) { clearTimeout(el._ftCloseTimer); el._ftCloseTimer = null; }
+  if (el.classList.contains('hidden')) {
+    el.classList.remove('ft-open', 'ft-closing');
+    if (onClosed) onClosed();
+    return;
+  }
+  el.classList.remove('ft-open');
+  if (ftReducedMotion()) {
+    el.classList.add('hidden');
+    el.classList.remove('ft-closing');
+    if (onClosed) onClosed();
+    return;
+  }
+  el.classList.add('ft-closing');
+  el._ftCloseTimer = setTimeout(() => {
+    el.classList.add('hidden');
+    el.classList.remove('ft-closing');
+    el._ftCloseTimer = null;
+    if (onClosed) onClosed();
+  }, 155);
+}
+
 // opts: { title, confirmText, cancelText, danger, icon }
 function ftConfirm(message, opts) {
   opts = opts || {};
   return new Promise(resolve => {
     const prevFocus = document.activeElement;
     const wrap = document.createElement('div');
-    wrap.className = 'fixed inset-0 z-[210] bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4';
+    wrap.className = 'ft-overlay fixed inset-0 z-[210] bg-slate-900/45 backdrop-blur-[1px] flex items-end sm:items-center justify-center p-0 sm:p-4';
     wrap.setAttribute('role', 'dialog');
     wrap.setAttribute('aria-modal', 'true');
     const tone = opts.danger ? 'bg-red-50 text-red-600' : 'bg-brand-50 text-brand-600';
     const okCls = opts.danger ? 'bg-red-600 hover:bg-red-700' : 'bg-brand-600 hover:bg-brand-700';
     // กล่องยืนยันมาตรฐาน: ปุ่มสูงอย่างน้อย 44px กดง่ายบนมือถือ
     wrap.innerHTML = `
-      <div class="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200/80 w-full max-w-md shadow-2xl" style="padding-bottom:env(safe-area-inset-bottom,0px)">
+      <div class="ft-panel bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200/80 w-full max-w-md shadow-2xl" style="padding-bottom:env(safe-area-inset-bottom,0px)">
         <div class="p-5 flex gap-3.5">
           <span class="w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${tone}">${icon(opts.icon || (opts.danger ? 'triangle-alert' : 'circle-alert'), 'w-5 h-5')}</span>
           <div class="min-w-0 pt-1">
@@ -357,15 +402,24 @@ function ftConfirm(message, opts) {
           </div>
         </div>
         <div class="px-4 sm:px-5 pb-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-          ${opts.cancelText === null ? '' : `<button data-r="0" class="px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">${escapeHtml(opts.cancelText || 'ยกเลิก')}</button>`}
-          <button data-r="1" class="px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold text-white transition-colors ${okCls}">${escapeHtml(opts.confirmText || 'ตกลง')}</button>
+          ${opts.cancelText === null ? '' : `<button data-r="0" class="ft-press px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100 transition-colors">${escapeHtml(opts.cancelText || 'ยกเลิก')}</button>`}
+          <button data-r="1" class="ft-press px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-semibold text-white transition-colors ${okCls}">${escapeHtml(opts.confirmText || 'ตกลง')}</button>
         </div>
       </div>`;
+    let closed = false;
     const done = (v) => {
+      if (closed) return;
+      closed = true;
       document.removeEventListener('keydown', onKey);
-      wrap.remove();
       if (prevFocus && prevFocus.focus) prevFocus.focus();
       resolve(v);
+      wrap.classList.remove('ft-open');
+      if (ftReducedMotion()) {
+        wrap.remove();
+        return;
+      }
+      wrap.classList.add('ft-closing');
+      setTimeout(() => wrap.remove(), 155);
     };
     const onKey = (e) => { if (e.key === 'Escape') done(false); };
     wrap.addEventListener('click', (e) => {
@@ -375,6 +429,9 @@ function ftConfirm(message, opts) {
     });
     document.addEventListener('keydown', onKey);
     document.body.appendChild(wrap);
+    if (ftReducedMotion()) wrap.classList.add('ft-open');
+    else if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => wrap.classList.add('ft-open'));
+    else wrap.classList.add('ft-open');
     wrap.querySelector('[data-r="1"]').focus();
   });
 }

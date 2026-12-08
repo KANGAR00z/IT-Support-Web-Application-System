@@ -665,6 +665,12 @@ function initBoardTools() {
   });
 }
 
+let flashTicketId = null;
+function triggerCardFlash(id) {
+  flashTicketId = id;
+  setTimeout(() => { if (flashTicketId === id) flashTicketId = null; }, 720);
+}
+
 function cardEl(t) {
   const el = document.createElement('div');
   // งานที่ยังไม่ปิดและค้างเกินเกณฑ์ (agingDays จากหน้าตั้งค่า) ต้องสะดุดตาบนบอร์ด
@@ -674,7 +680,8 @@ function cardEl(t) {
   const isOld = ageDays >= agingDays;
 
   el.className = (IS_TOUCH ? '' : 'card-drag ') + 'tk-card bg-white rounded-xl border p-3.5'   /* เส้นขอบ/เงา/hover อยู่ที่ .board-col .tk-card ใน admin.html */
-    + (isOld ? ' tk-old' : '');
+    + (isOld ? ' tk-old' : '')
+    + (t.id === flashTicketId ? ' ft-card-flash' : '');
   el.draggable = !IS_TOUCH;   // ดูเหตุผลที่ IS_TOUCH
   el.dataset.id = t.id;
 
@@ -688,13 +695,13 @@ function cardEl(t) {
   // จึงทำเป็นปุ่มมีพื้นหลัง + เป้ากดใหญ่ (.card-act) ไม่ใช่ตัวหนังสือเปล่าๆ
   let action = '';
   if (t.status === STATUS.OPEN) {
-    action = `<button data-act="accept" class="card-act bg-brand-50 text-brand-700 hover:bg-brand-100 font-semibold inline-flex items-center gap-1">รับงาน${icon('arrow-right', 'w-3.5 h-3.5')}</button>`;
+    action = `<button data-act="accept" class="card-act ft-press bg-brand-50 text-brand-700 hover:bg-brand-100 font-semibold inline-flex items-center gap-1">รับงาน${icon('arrow-right', 'w-3.5 h-3.5')}</button>`;
   } else if (t.status === STATUS.IN_PROGRESS) {
-    action = `<button data-act="close" class="card-act bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-semibold inline-flex items-center gap-1">${icon('check', 'w-3.5 h-3.5')}ปิดงาน</button>`;
+    action = `<button data-act="close" class="card-act ft-press bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-semibold inline-flex items-center gap-1">${icon('check', 'w-3.5 h-3.5')}ปิดงาน</button>`;
   } else {
     action = t.pdfUrl
-      ? `<button data-act="pdf" class="card-act bg-slate-100 text-slate-600 hover:text-brand-700 font-medium inline-flex items-center gap-1">${icon('file-text', 'w-3.5 h-3.5')}ดูเอกสาร</button>`
-      : `<button data-act="reopen" class="card-act bg-slate-100 text-slate-500 hover:text-slate-700 font-medium inline-flex items-center gap-1">${icon('rotate-ccw', 'w-3.5 h-3.5')}เปิดใหม่</button>`;
+      ? `<button data-act="pdf" class="card-act ft-press bg-slate-100 text-slate-600 hover:text-brand-700 font-medium inline-flex items-center gap-1">${icon('file-text', 'w-3.5 h-3.5')}ดูเอกสาร</button>`
+      : `<button data-act="reopen" class="card-act ft-press bg-slate-100 text-slate-500 hover:text-slate-700 font-medium inline-flex items-center gap-1">${icon('rotate-ccw', 'w-3.5 h-3.5')}เปิดใหม่</button>`;
   }
 
   // "สาขาหาดใหญ่ · ส่วนอำนวยการ" — ตั๋วเก่าที่ไม่รู้สาขาใช้ชื่อพื้นที่แทน
@@ -769,15 +776,16 @@ function openTicket(id) {
   if (drawerId == null) drawerReturnFocus = document.activeElement;
   drawerId = id;
   renderTicketDrawer(t);
-  $('ticketDrawer').classList.remove('hidden');
+  ftOpenOverlay($('ticketDrawer'));
   $('tdClose').focus();
 }
 
 function closeTicket() {
   if (drawerId == null) return;
   drawerId = null;
-  $('ticketDrawer').classList.add('hidden');
-  if (drawerReturnFocus && document.contains(drawerReturnFocus)) drawerReturnFocus.focus();
+  ftCloseOverlay($('ticketDrawer'), () => {
+    if (drawerReturnFocus && document.contains(drawerReturnFocus)) drawerReturnFocus.focus();
+  });
 }
 
 // บอร์ดวาดใหม่ (เปลี่ยนสถานะ / โหลดเบื้องหลัง) -> แผงที่เปิดอยู่ตามข้อมูลล่าสุด · ตั๋วไม่อยู่ในหน้านี้แล้ว = ปิด
@@ -936,6 +944,7 @@ async function moveTicket(id, toStatus, resolutionText) {
   if (toStatus === STATUS.CLOSED) t.closedAt = new Date().toISOString();
   if (toStatus === STATUS.OPEN)   { t.assignee = null; t.acceptedAt = null; t.closedAt = null; }
   relocate(t, from, toStatus);
+  triggerCardFlash(id);
   render();
 
   boardWrites++;
@@ -1058,9 +1067,9 @@ function openPdf(t) {
   $('pdfTitle').innerText = 'บันทึกข้อความ · ' + t.code;
   ftShowPdf($('pdfFrame'), safeUrl);
   $('pdfOpen').href = safeUrl;
-  $('pdfModal').classList.remove('hidden');
+  ftOpenOverlay($('pdfModal'));
 }
-function closePdf(){ $('pdfModal').classList.add('hidden'); ftClearPdf($('pdfFrame')); }
+function closePdf(){ ftCloseOverlay($('pdfModal'), () => ftClearPdf($('pdfFrame'))); }
 
 // ---------- ปิดงาน + บันทึกวิธีแก้ไข (ผูกกับ REPAIR_HISTORY) ----------
 function requestClose(id) {
@@ -1068,16 +1077,16 @@ function requestClose(id) {
   if (!t || t.status === STATUS.CLOSED) return;   // ปิดไปแล้ว ไม่ต้องถามซ้ำ
   pendingCloseId = id;
   $('closeResolution').value = '';
-  $('closeModal').classList.remove('hidden');
+  ftOpenOverlay($('closeModal'));
   $('closeResolution').focus();
 }
 function cancelClose() {
-  $('closeModal').classList.add('hidden');
+  ftCloseOverlay($('closeModal'));
   pendingCloseId = null;
 }
 function finishClose(resolutionText) {
   const id = pendingCloseId;
-  $('closeModal').classList.add('hidden');
+  ftCloseOverlay($('closeModal'));
   pendingCloseId = null;
   if (id == null) return;
   moveTicket(id, STATUS.CLOSED, resolutionText);
@@ -1090,6 +1099,7 @@ function finishClose(resolutionText) {
 
 let dashData = null;       // คำตอบล่าสุดของ getDashboard
 let dashLoaded = false;    // false = เข้าหน้าครั้งหน้าต้องโหลดใหม่ (ยังไม่สำเร็จ / มีการแก้ตั๋ว / เปลี่ยนเกณฑ์ค้าง)
+let dashStaggerDone = false;  // วาดการ์ด KPI ไล่ลำดับเฉพาะครั้งแรกที่เปิด
 let dashSeq = 0;
 let mapSelectedProv = null;   // จังหวัดที่กำลังซูมดูรายอำเภอ/สาขา (null = ภาพรวม 7 จังหวัด)
 let mapShowDistricts = true;  // แสดงเส้นแบ่งอำเภอในภาพรวม (เปิดเป็นค่าเริ่มต้น)
@@ -1159,6 +1169,15 @@ function barRow(label, value, max, color) {
 function renderDashboard() {
   const d = dashData;
   if (!d) return;   // ยังไม่มีข้อมูล — การ์ดแสดง "—" ไว้
+  if (!dashStaggerDone && !ftReducedMotion()) {
+    dashStaggerDone = true;
+    ['dashKpiGrid', 'dashSlaGrid'].forEach((gid) => {
+      const g = $(gid);
+      if (!g || !g.classList) return;
+      g.classList.add('ft-stagger-in');
+      setTimeout(() => g.classList.remove('ft-stagger-in'), 450);
+    });
+  }
   const k = d.kpi || {};
   const n = Number(k.total) || 0;
   const num = (v) => Number(v) || 0;
@@ -1955,11 +1974,11 @@ function openHistoryEdit(record) {
     ? `${ticketLabel} — ${record.detail}`
     : ticketLabel;
   $('historyEditResolution').value = record.resolution;
-  $('historyEditModal').classList.remove('hidden');
+  ftOpenOverlay($('historyEditModal'));
   $('historyEditResolution').focus();
 }
 function cancelHistoryEdit() {
-  $('historyEditModal').classList.add('hidden');
+  ftCloseOverlay($('historyEditModal'));
   pendingHistoryEditId = null;
 }
 async function saveHistoryEdit() {
@@ -2136,7 +2155,7 @@ function openMasterModal(type, row) {
   }
   updateMasterNameHint();
   $('masterFormError').classList.add('hidden');
-  $('masterModal').classList.remove('hidden');
+  ftOpenOverlay($('masterModal'));
   (type === 'branch' && !row ? $('masterOffice') : $('masterName')).focus();
 }
 
@@ -2170,7 +2189,7 @@ $('masterOffice').addEventListener('change', () => {
 });
 
 function closeMasterModal() {
-  $('masterModal').classList.add('hidden');
+  ftCloseOverlay($('masterModal'));
   masterEditing = null;
 }
 
@@ -2382,6 +2401,7 @@ function renderTrash() {
     const el = document.createElement('div');
     el.className = 'border rounded-xl p-4 transition-colors hover:bg-slate-50/60';
     el.style.borderColor = 'var(--grid)';
+    el.dataset.trashCard = trashType + '-' + item.id;
     el.innerHTML = `
       <div class="flex flex-wrap items-start justify-between gap-2.5 mb-2">
         <div class="flex items-center gap-2 flex-wrap min-w-0">
@@ -2394,11 +2414,11 @@ function renderTrash() {
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <button data-trash-restore type="button"
-                  class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border border-brand-200 bg-brand-50/70 hover:bg-brand-100 text-brand-700 inline-flex items-center gap-1.5 transition-colors">
+                  class="ft-press px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border border-brand-200 bg-brand-50/70 hover:bg-brand-100 text-brand-700 inline-flex items-center gap-1.5 transition-colors">
             ${icon('rotate-ccw', 'w-3.5 h-3.5')}กู้คืน
           </button>
           <button data-trash-perm type="button"
-                  class="px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border border-red-200 bg-white hover:bg-red-50 text-red-600 inline-flex items-center gap-1.5 transition-colors">
+                  class="ft-press px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-semibold border border-red-200 bg-white hover:bg-red-50 text-red-600 inline-flex items-center gap-1.5 transition-colors">
             ${icon('trash-2', 'w-3.5 h-3.5')}ลบถาวร
           </button>
         </div>
@@ -2435,6 +2455,11 @@ async function doRestoreTrash(item) {
       historyLoaded = false; historyCats = null;
     }
     ftToast(res.message || `กู้คืน ${code} เรียบร้อยแล้ว`, 'success');
+    const leaving = document.querySelector(`[data-trash-card="${trashType}-${item.id}"]`);
+    if (leaving && !ftReducedMotion()) {
+      leaving.classList.add('ft-card-leaving');
+      await new Promise(r => setTimeout(r, 160));
+    }
     await loadTrash();
   } catch (e) {
     if (isAuthError(e)) setAuthExpired(true);
@@ -2467,6 +2492,11 @@ async function doPermanentDeleteTrash(item) {
     }
     const warnNote = res.warnings && res.warnings.length ? ' (คำเตือน: ' + res.warnings.join('; ') + ')' : '';
     ftToast((res.message || `ลบถาวร ${code} แล้ว`) + warnNote, 'success');
+    const leaving = document.querySelector(`[data-trash-card="${trashType}-${item.id}"]`);
+    if (leaving && !ftReducedMotion()) {
+      leaving.classList.add('ft-card-leaving');
+      await new Promise(r => setTimeout(r, 160));
+    }
     await loadTrash();
   } catch (e) {
     ftToast(gasActionErrorMsg(e, 'ลบถาวรไม่สำเร็จ'), 'error');
@@ -2634,13 +2664,13 @@ function openPurgeModal(scope) {
   if (err) { err.textContent = ''; err.classList.add('hidden'); }
   if (btn) btn.innerHTML = icon('trash-2', 'w-4 h-4') + escapeHtml(cfg.btnLabel);
   syncPurgeBtn();
-  $('purgeModal')?.classList.remove('hidden');
+  ftOpenOverlay($('purgeModal'));
   input?.focus();
 }
 
 function closePurgeModal() {
   if (purgeRunning) return;   // กันปิดหน้าต่างระหว่างรอ GAS ลบไฟล์และฐานข้อมูล
-  $('purgeModal')?.classList.add('hidden');
+  ftCloseOverlay($('purgeModal'));
 }
 
 async function executePurgeTickets() {
@@ -3019,6 +3049,12 @@ function switchView(v) {
   $('viewMaster').classList.toggle('hidden', v !== 'master');
   $('viewTrash')?.classList.toggle('hidden', v !== 'trash');
   $('viewSettings').classList.toggle('hidden', v !== 'settings');
+  const activeViewEl = $(VIEW_ERR_BOX[v] || 'viewSettings');
+  if (activeViewEl && !ftReducedMotion()) {
+    activeViewEl.classList.remove('ft-view-enter');
+    void activeViewEl.offsetWidth;
+    activeViewEl.classList.add('ft-view-enter');
+  }
   $('viewTitle').innerHTML = `<span class="md:hidden">${VIEWS[v].short}</span><span class="hidden md:inline">${VIEWS[v].title}</span>`;
   if (v !== 'board') closeTicket();
   $('viewSubtitle').innerText = VIEWS[v].sub;
@@ -3064,15 +3100,19 @@ $('pdfOpen').addEventListener('click', (e) => ftOpenExternalLink(e, $('pdfOpen')
 $('pdfClose').addEventListener('click', closePdf);
 $('tdClose').addEventListener('click', closeTicket);
 $('ticketDrawer').addEventListener('click', (e) => { if (e.target === $('ticketDrawer')) closeTicket(); });
-// Esc ปิดแผง — ยกเว้นมี modal ซ้อนอยู่ข้างบน (ปิดงาน/PDF) ให้ตัวบนปิดก่อน · ในแดชบอร์ดออกจากการซูมจังหวัด
+// Esc ปิดแผง — ยกเว้นมี modal ซ้อนอยู่ข้างบน (ปิดงาน/PDF/ล้างระบบ) ให้ตัวบนปิดก่อน · ในแดชบอร์ดออกจากการซูมจังหวัด
+function isOverlayActive(id) {
+  const el = $(id);
+  return !!(el && !el.classList.contains('hidden') && !el.classList.contains('ft-closing'));
+}
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (drawerId != null && $('closeModal').classList.contains('hidden') && $('pdfModal').classList.contains('hidden')) {
+  if (drawerId != null && !isOverlayActive('closeModal') && !isOverlayActive('pdfModal')) {
     return closeTicket();
   }
   if (currentView === 'dashboard' && mapSelectedProv && drawerId == null &&
-      $('closeModal').classList.contains('hidden') && $('pdfModal').classList.contains('hidden') &&
-      $('purgeModal')?.classList.contains('hidden') !== false && $('masterModal')?.classList.contains('hidden') !== false) {
+      !isOverlayActive('closeModal') && !isOverlayActive('pdfModal') &&
+      !isOverlayActive('purgeModal') && !isOverlayActive('masterModal') && !isOverlayActive('historyEditModal')) {
     selectMapProv(null);
   }
 });
