@@ -15,12 +15,18 @@ const STALE_PAGE_MSG = 'หน้าเว็บเป็นเวอร์ช�
 
 // ใบแจ้งซ่อมพิมพ์เลข TK ตั้งแต่ตอนให้ผู้แจ้งตรวจ (ก่อนกดยืนยัน) -> จองเลขไว้ก่อน แล้ว createTicket ใช้เลขเดียวกัน
 function generateDocument(data, auth) {
+  if (auth && auth.userId && isRateLimited_('gendoc', auth.userId, 20, 600)) {
+    return fail_('สร้างเอกสารบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่');
+  }
   const resv = reserveTicketId_(auth.userId);
   if (resv.status === 'error') return resv;
   try {
-    return ok_({ url: renderMemoPdf_(data || {}, resv.id), ticketId: resv.id });
+    const url = renderMemoPdf_(data || {}, resv.id);
+    bumpRateLimit_('gendoc', auth.userId, 600);
+    return ok_({ url: url, ticketId: resv.id });
   } catch (error) {
-    return fail_(error.toString());
+    logInternalError_('generateDocument', error);
+    return fail_('สร้างเอกสาร PDF ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
   }
 }
 
@@ -53,7 +59,8 @@ function deleteTempPdf(data) {
       return fail_('ลิงก์ไฟล์ไม่ได้มาจากถังเก็บเอกสารของระบบ');
     }
   } catch (error) {
-    return fail_(error.message || error.toString());
+    logInternalError_('deleteTempPdf.config', error);
+    return fail_('ตรวจสอบลิงก์ไฟล์เอกสารไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
   }
   // อนุญาตให้ลบผ่านคำสั่งนี้ได้เฉพาะไฟล์เอกสาร PDF ร่างในโฟลเดอร์ pdfs/ เท่านั้น (ห้ามลบรูปใน images/)
   if (objectPath.indexOf('pdfs/') !== 0) {
@@ -66,8 +73,32 @@ function deleteTempPdf(data) {
     const reason = deleteStorageFile_(objectPath);
     return reason ? fail_(reason) : ok_({ message: 'ลบไฟล์ชั่วคราวสำเร็จ' });
   } catch (error) {
-    return fail_(error.toString());
+    logInternalError_('deleteTempPdf.delete', error);
+    return fail_('ลบไฟล์เอกสารชั่วคราวไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
   }
+}
+
+// ตรวจสอบลิงก์ docPdfUrl ที่ส่งมาจากหน้าเว็บ (ต้องเป็นลิงก์ PDF จากถัง Supabase ของระบบเท่านั้น ป้องกันการฝากลิงก์อันตราย)
+function validateDocPdfUrl_(rawUrl) {
+  const s = cleanText_(rawUrl);
+  if (!s) return { ok: true, url: null };
+  if (s.indexOf('?') !== -1 || s.indexOf('#') !== -1 || s.indexOf('..') !== -1) {
+    return { ok: false, message: 'ลิงก์เอกสาร PDF ไม่ถูกต้อง (ต้องเป็นเอกสารที่สร้างจากระบบเท่านั้น)' };
+  }
+  const objectPath = storageObjectPath_(s);
+  if (!objectPath || objectPath.indexOf('pdfs/') !== 0) {
+    return { ok: false, message: 'ลิงก์เอกสาร PDF ไม่ถูกต้อง (ต้องเป็นเอกสารที่สร้างจากระบบเท่านั้น)' };
+  }
+  try {
+    const cfg = supabaseStorageConfig_();
+    const expectedPrefix = cfg.url + '/storage/v1/object/public/' + STORAGE_BUCKET + '/pdfs/';
+    if (s !== expectedPrefix + objectPath.slice('pdfs/'.length)) {
+      return { ok: false, message: 'ลิงก์เอกสาร PDF ไม่ถูกต้อง (ต้องเป็นเอกสารที่สร้างจากระบบเท่านั้น)' };
+    }
+  } catch (error) {
+    return { ok: false, message: 'ตรวจสอบลิงก์เอกสาร PDF ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง' };
+  }
+  return { ok: true, url: s };
 }
 
 /* ---------------------------------------------------------------------------
@@ -79,6 +110,9 @@ function deleteTempPdf(data) {
 function createTicket(data, auth) {
   const reporterId = auth && auth.userId;
   if (!reporterId) return fail_('ยืนยันตัวตนไม่สำเร็จ');
+  if (isRateLimited_('ticket', reporterId, 15, 600)) {
+    return fail_('แจ้งซ่อมบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่');
+  }
   data = data || {};
 
   // หน้าเว็บรุ่นก่อน apiVersion 2: deptId = สาขา, branchId = พื้นที่ (ชื่อเดียวกันแต่ความหมายต่าง)
@@ -94,6 +128,9 @@ function createTicket(data, auth) {
   // issueDetail = "[เลขครุภัณฑ์] อาการ" — เผื่อความยาวเลขครุภัณฑ์ไว้ 60 ตัว
   if (issueDetail.length > DETAIL_MAX + 60) return fail_('รายละเอียดอาการยาวเกิน ' + DETAIL_MAX + ' ตัวอักษร');
 
+  const pdfCheck = validateDocPdfUrl_(data.docPdfUrl);
+  if (!pdfCheck.ok) return fail_(pdfCheck.message);
+
   // รูปอาการเสีย (ไม่บังคับ) — URL สร้างที่ server เท่านั้น ไม่รับ imageUrl จาก client
   let imageUrl = null;
   if (data.imageData) {
@@ -103,7 +140,8 @@ function createTicket(data, auth) {
     try {
       imageUrl = saveTicketImage_(String(data.imageData), data.imageType, ext);
     } catch (error) {
-      return fail_('บันทึกรูปไม่สำเร็จ: ' + error);
+      logInternalError_('createTicket.image', error);
+      return fail_('บันทึกรูปภาพไม่สำเร็จ กรุณาลองใหม่อีกครั้ง');
     }
   }
 
@@ -124,7 +162,7 @@ function createTicket(data, auth) {
       id: reserved && !ticketExists_(conn, reserved) ? reserved : 0,
       reporterId: reporterId, officeId: officeId, branchId: branchId, departmentId: departmentId,
       categoryId: categoryId, issueDetail: issueDetail,
-      imageUrl: imageUrl, docPdfUrl: data.docPdfUrl, phone: cleanPhone_(data.phone)
+      imageUrl: imageUrl, docPdfUrl: pdfCheck.url, phone: cleanPhone_(data.phone)
     });
     return ok_({ message: 'สร้างรายการแจ้งซ่อมสำเร็จ', ticketId: ticketId });
   });
@@ -132,7 +170,10 @@ function createTicket(data, auth) {
   if (res.status === 'error' && imageUrl) {
     try { deleteStorageFile_(storageObjectPath_(imageUrl)); } catch (e) { /* ลบไม่ได้ก็แค่เหลือไฟล์ค้าง */ }
   }
-  if (res.status === 'success') cache_().remove(resvKey);   // ใช้เลขที่จองแล้ว — ใบถัดไปจองใหม่
+  if (res.status === 'success') {
+    cache_().remove(resvKey);   // ใช้เลขที่จองแล้ว — ใบถัดไปจองใหม่
+    bumpRateLimit_('ticket', reporterId, 600);
+  }
   return res;
 }
 

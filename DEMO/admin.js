@@ -807,7 +807,8 @@ function renderTicketDrawer(t) {
     ? `<a href="tel:${escapeHtml(t.phone.replace(/[^0-9+]/g, ''))}" class="font-medium text-brand-700 hover:underline">${escapeHtml(t.phone)}</a>`
     : `<span style="color:var(--ink-muted)">${t.pdfUrl ? 'ไม่ได้บันทึกไว้ — ดูในเอกสาร' : 'ไม่ได้ระบุ'}</span>`;
   const place = [t.branch || t.office, t.department].filter(Boolean).map(escapeHtml).join('<br>') || '<span style="color:var(--ink-muted)">ไม่ระบุ</span>';
-  const thumb = ftDriveThumb(t.imageUrl, 900);
+  const safeImgUrl = ftSafeHttpUrl(t.imageUrl);
+  const thumb = ftDriveThumb(safeImgUrl, 900);
   const ageDays = Math.floor((Date.now() - (parseT(t.createdAt) || Date.now())) / DAY_MS);
   const step = (done, label, when) => `
     <li class="flex gap-3">
@@ -818,8 +819,8 @@ function renderTicketDrawer(t) {
 
   $('tdBody').innerHTML = `
     <p class="text-[15px] leading-relaxed whitespace-pre-wrap" style="color:var(--ink)">${escapeHtml(t.detail)}</p>
-    ${thumb ? `
-      <a href="${escapeHtml(t.imageUrl)}" target="_blank" rel="noopener" class="block space-y-1.5">
+    ${thumb && safeImgUrl ? `
+      <a href="${escapeHtml(safeImgUrl)}" target="_blank" rel="noopener noreferrer" class="block space-y-1.5">
         <img src="${escapeHtml(thumb)}" alt="รูปที่ผู้แจ้งแนบมา" loading="lazy" onerror="this.remove()" class="w-full max-h-64 object-cover rounded-xl border bg-slate-100" style="border-color:var(--line)">
         <span class="inline-flex items-center gap-1.5 text-sm text-brand-700">${icon('camera', 'w-4 h-4')}รูปที่ผู้แจ้งแนบมา · เปิดขนาดเต็ม${icon('external-link', 'w-3.5 h-3.5')}</span>
       </a>` : ''}
@@ -1051,10 +1052,12 @@ function ensureLogin() {
 
 // ---------- PDF ----------
 function openPdf(t) {
-  if (!t.pdfUrl) { ftToast('ตั๋วนี้ยังไม่มีไฟล์เอกสาร', 'info'); return; }
+  if (!t || !t.pdfUrl) { ftToast('ตั๋วนี้ยังไม่มีไฟล์เอกสาร', 'info'); return; }
+  const safeUrl = ftSafeHttpUrl(t.pdfUrl);
+  if (!safeUrl) { ftToast('ลิงก์เอกสารไม่ถูกต้องหรือไม่ปลอดภัย', 'error'); return; }
   $('pdfTitle').innerText = 'บันทึกข้อความ · ' + t.code;
-  ftShowPdf($('pdfFrame'), t.pdfUrl);
-  $('pdfOpen').href = t.pdfUrl;
+  ftShowPdf($('pdfFrame'), safeUrl);
+  $('pdfOpen').href = safeUrl;
   $('pdfModal').classList.remove('hidden');
 }
 function closePdf(){ $('pdfModal').classList.add('hidden'); ftClearPdf($('pdfFrame')); }

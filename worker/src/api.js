@@ -140,7 +140,7 @@ export async function handle(body, deps) {
     return await handler(request.data || {}, auth, deps.db);
   } catch (error) {
     console.error(action, error);
-    return fail(String(error && error.message ? 'Error: ' + error.message : error));
+    return fail('เกิดข้อผิดพลาดภายในระบบ กรุณาลองใหม่อีกครั้ง');
   }
 }
 

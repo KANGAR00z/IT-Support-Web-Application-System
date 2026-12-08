@@ -19,15 +19,25 @@ function closeRequestConn_() {
   REQ_CONN_ = null;
 }
 
-// เรียก fn ด้วย connection ของ request นี้ + แปลง exception เป็น error response
+// บันทึกข้อผิดพลาดเชิงเทคนิคไว้ใน Log ฝั่งเซิร์ฟเวอร์เท่านั้น ไม่ส่งรายละเอียดดิบออกหน้าเว็บ
+function logInternalError_(tag, error) {
+  try {
+    if (typeof Logger !== 'undefined' && Logger.log) {
+      Logger.log('[ERROR] ' + tag + ': ' + String(error && error.message ? error.message : error));
+    }
+  } catch (e) { /* ข้ามถ้าไม่รองรับ Logger */ }
+}
+
+// เรียก fn ด้วย connection ของ request นี้ + แปลง exception เป็น error response ที่ปลอดภัย
 // error = ทิ้ง connection (อาจเสียกลางทาง) ครั้งถัดไปเปิดใหม่
 function withConn_(fn) {
   try {
     if (!REQ_CONN_) REQ_CONN_ = getDbConnection();
     return fn(REQ_CONN_);
   } catch (error) {
+    logInternalError_('withConn_', error);
     closeRequestConn_();
-    return fail_(error.toString());
+    return fail_('ไม่สามารถประมวลผลฐานข้อมูลได้ กรุณาลองใหม่อีกครั้ง');
   }
 }
 
@@ -261,7 +271,8 @@ function uploadToStorage_(objectPath, bytes, contentType) {
   });
   const code = res.getResponseCode();
   if (code < 200 || code >= 300) {
-    throw new Error('อัปโหลดไฟล์ไป Supabase Storage ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText());
+    logInternalError_('uploadToStorage_', 'HTTP ' + code + ' ' + res.getContentText());
+    throw new Error('อัปโหลดไฟล์ไปยัง Storage ไม่สำเร็จ (HTTP ' + code + ')');
   }
   return cfg.url + '/storage/v1/object/public/' + STORAGE_BUCKET + '/' + objectPath;
 }
@@ -302,7 +313,8 @@ function deleteStorageFile_(objectPath) {
   const code = res.getResponseCode();
   // ถ้าลบสำเร็จ (2xx) หรือไฟล์ไม่มีอยู่แล้ว (404) ถือว่าเรียบร้อย
   if ((code >= 200 && code < 300) || code === 404) return '';
-  return 'ลบไฟล์จาก Supabase Storage ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText();
+  logInternalError_('deleteStorageFile_', 'HTTP ' + code + ' ' + res.getContentText());
+  return 'ลบไฟล์จาก Supabase Storage ไม่สำเร็จ (HTTP ' + code + ')';
 }
 
 // ดึงรายชื่อไฟล์ภายในโฟลเดอร์ของ Supabase Storage (สูงสุดรอบละ 100 ไฟล์)
@@ -323,7 +335,8 @@ function listStorageFolder_(folder) {
   });
   const code = res.getResponseCode();
   if (code < 200 || code >= 300) {
-    throw new Error('อ่านรายชื่อไฟล์ใน Supabase Storage/' + folder + ' ไม่สำเร็จ (HTTP ' + code + '): ' + res.getContentText());
+    logInternalError_('listStorageFolder_', folder + ' HTTP ' + code + ' ' + res.getContentText());
+    throw new Error('อ่านรายชื่อไฟล์ใน Supabase Storage ไม่สำเร็จ (HTTP ' + code + ')');
   }
   const rows = JSON.parse(res.getContentText() || '[]');
   const paths = [];
@@ -530,4 +543,32 @@ function deleteFilesByUrls_(urls) {
   }
 
   return { storageDeleted: storageDeleted, driveTrashed: driveTrashed, warnings: warnings };
+}
+
+// -----------------------------------------------------------------------------
+// จำกัดความถี่การเรียกใช้งานต่อผู้ใช้ (Rate Limiting ผ่าน CacheService)
+// แยกอ่าน (isRateLimited_) กับนับ (bumpRateLimit_) เพื่อไม่ให้รอบ replay ของชุดทดสอบนับเบิ้ล
+// -----------------------------------------------------------------------------
+function rateLimitKey_(bucket, userId, windowSec) {
+  const slot = Math.floor(Date.now() / (windowSec * 1000));
+  return 'rl_' + bucket + '_' + String(userId || '') + '_' + slot;
+}
+
+function isRateLimited_(bucket, userId, maxCalls, windowSec) {
+  if (!userId) return false;
+  try {
+    const n = parseInt(cache_().get(rateLimitKey_(bucket, userId, windowSec)), 10) || 0;
+    return n >= maxCalls;
+  } catch (e) {
+    return false;
+  }
+}
+
+function bumpRateLimit_(bucket, userId, windowSec) {
+  if (!userId) return;
+  try {
+    const key = rateLimitKey_(bucket, userId, windowSec);
+    const n = parseInt(cache_().get(key), 10) || 0;
+    cache_().put(key, String(n + 1), windowSec + 5);
+  } catch (e) { /* ไม่ให้แคชขัดขวางการใช้งานหลัก */ }
 }

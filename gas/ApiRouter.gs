@@ -95,7 +95,8 @@ function doPost(e) {
     }
     return jsonOutput(result);
   } catch (error) {
-    return jsonOutput(fail_(error.toString()));
+    logInternalError_('doPost', error);
+    return jsonOutput(fail_('เกิดข้อผิดพลาดภายในระบบ กรุณาลองใหม่อีกครั้ง'));
   } finally {
     closeRequestConn_();   // connection เดียวของ request นี้ (ดู Infrastructure.gs)
   }
@@ -103,6 +104,14 @@ function doPost(e) {
 
 // คำสั่งที่ไม่ใช่ get* แต่ไม่แตะข้อมูลใน DB — ไม่ต้องล้างแคชผลอ่าน
 const NO_DATA_CHANGE = { generateDocument: true, deleteTempPdf: true };
+
+// คำสั่งเสี่ยงสูงหรือเปลี่ยนสิทธิ์ — อ่านบทบาทจากฐานข้อมูลสดทุกครั้ง (ไม่ใช้แคช 5 นาที)
+const FRESH_ROLE_ACTIONS = {
+  purgeAllTickets: true,
+  permanentDeleteTrashItem: true,
+  purgeExpiredTrash: true,
+  updateUserRole: true
+};
 
 /* ---------------------------------------------------------------------------
    แคชระดับสคริปต์ (cache_() อยู่ใน Infrastructure.gs)
@@ -154,10 +163,12 @@ function verifyIdToken_(idToken) {
 }
 
 // 'Staff'/'IT'/'Admin' หรือ null (ไม่มีใน USER / DB ล่ม -> fail-closed)
-function getUserRole_(userId) {
+function getUserRole_(userId, bypassCache) {
   const key = 'role_' + userId;
-  const hit = cache_().get(key);
-  if (hit !== null && hit !== undefined) return hit === '-' ? null : hit;   // '-' = ไม่มีบัญชีในระบบ
+  if (!bypassCache) {
+    const hit = cache_().get(key);
+    if (hit !== null && hit !== undefined) return hit === '-' ? null : hit;   // '-' = ไม่มีบัญชีในระบบ
+  }
 
   const r = withConn_(function (conn) { return { role: findUserRole_(conn, userId) }; });
   // DB error -> withConn_ คืน {status:'error'} ไม่มี field role -> null (fail-closed)
@@ -184,7 +195,7 @@ function authorize_(action, idToken) {
 
   if (allowed.indexOf('*') !== -1) return { ok: true, userId: v.userId, role: null };   // แค่ login พอ
 
-  const role = getUserRole_(v.userId);
+  const role = getUserRole_(v.userId, !!FRESH_ROLE_ACTIONS[action]);
   if (allowed.indexOf(role) === -1) {
     return { ok: false, message: 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้ (' + (role || 'ไม่พบบัญชีในระบบ') + ')' };
   }

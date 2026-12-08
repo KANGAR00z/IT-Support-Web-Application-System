@@ -557,12 +557,24 @@ function ftWhen(iso) {
   return Date.now() - t < 7 * 864e5 ? timeAgo(iso) : ftDate(iso, false);
 }
 
+// ตรวจสอบว่าเป็นลิงก์ http:// หรือ https:// ที่ปลอดภัย ป้องกันลิงก์อันตราย เช่น javascript: หรือ data:
+function ftSafeHttpUrl(url) {
+  const s = String(url || '').trim();
+  if (!s || /[\u0000-\u001f\u007f]/.test(s) || !/^https?:\/\//i.test(s)) return '';
+  try {
+    const u = new URL(s);
+    return (u.protocol === 'http:' || u.protocol === 'https:') ? u.href : '';
+  } catch (e) {
+    return '';
+  }
+}
+
 // แปลงลิงก์รูปแนบให้ใส่ <img src="..."> ได้ทันที
 // - ถ้าเป็นตั๋วเก่าที่ยังอยู่บน Google Drive -> แปลงเป็นลิงก์ภาพย่อ thumbnail ของ Drive
 // - ถ้าเป็นตั๋วใหม่บน Supabase Storage (หรือลิงก์ https ปกติ) -> ใช้ลิงก์รูปตรงๆ ได้เลย
 function ftDriveThumb(url, width) {
-  const s = String(url || '').trim();
-  if (!/^https?:\/\//i.test(s)) return '';
+  const s = ftSafeHttpUrl(url);
+  if (!s) return '';
   if (/^https?:\/\/drive\.google\.com\//i.test(s)) {
     const m = s.match(/[-\w]{25,}/);
     return m ? 'https://drive.google.com/thumbnail?id=' + m[0] + '&sz=w' + (width || 800) : '';
@@ -574,8 +586,8 @@ function ftDriveThumb(url, width) {
 // - ลิงก์เก่าบน Google Drive -> ใช้ uc?export=download
 // - ลิงก์ใหม่บน Supabase Storage -> เติม ?download=ชื่อไฟล์ เพื่อบังคับดาวน์โหลดพร้อมชื่อไฟล์ที่อ่านง่าย
 function ftPdfDownloadUrl(url, fileName) {
-  const s = String(url || '').trim();
-  if (!/^https?:\/\//i.test(s)) return '';
+  const s = ftSafeHttpUrl(url);
+  if (!s) return '';
   if (/^https?:\/\/drive\.google\.com\//i.test(s)) {
     const m = s.match(/[-\w]{25,}/);
     return m ? 'https://drive.google.com/uc?export=download&id=' + m[0] : '';
@@ -589,6 +601,7 @@ function ftClearPdf(iframeEl) {
   if (!iframeEl) return;
   iframeEl.removeAttribute('srcdoc');
   iframeEl.src = '';
+  iframeEl.setAttribute('sandbox', 'allow-scripts allow-popups');
 }
 
 // แสดงตัวอย่างไฟล์ PDF ใน <iframe> ให้ใช้งานได้ทั้งคอมพิวเตอร์และมือถือในแอป LINE
@@ -596,18 +609,25 @@ function ftClearPdf(iframeEl) {
 // - ลิงก์ใหม่บน Supabase Storage -> วาดหน้ากระดาษผ่าน PDF.js ลงบน <canvas> ทุกอุปกรณ์
 //   (เลี่ยงปัญหา Chrome ถูกบล็อกจาก header Content-Security-Policy: sandbox ของ Supabase และปัญหา LINE มือถือเปิด PDF ดิบในกรอบไม่ได้)
 function ftShowPdf(iframeEl, url) {
-  const s = String(url || '').trim();
-  if (!iframeEl || !/^https?:\/\//i.test(s)) return;
+  const s = ftSafeHttpUrl(url);
+  if (!iframeEl || !s) return;
 
   if (/^https?:\/\/drive\.google\.com\//i.test(s)) {
+    // ไฟล์เดิมบน Google Drive ใช้หน้า /preview ของโดเมน Drive เอง จึงต้องเปิด allow-same-origin เฉพาะกรณีนี้
+    iframeEl.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
     iframeEl.removeAttribute('srcdoc');
     iframeEl.src = s.replace('/view?usp=drivesdk', '/preview').replace('/view', '/preview');
     return;
   }
 
-  // สร้างหน้า HTML แสดงผล PDF ด้วย PDF.js (Supabase Storage เปิด CORS ให้ดึงไฟล์มาวาดลง canvas ได้ทันที)
-  const safeHref = escapeHtml(s);
-  const safeJsonUrl = JSON.stringify(s).replace(/</g, '\\u003c');
+  // จำกัดสิทธิ์ iframe ของเอกสาร PDF ไม่ให้เข้าถึง localStorage/session หรือ DOM ของหน้าหลักได้
+  iframeEl.setAttribute('sandbox', 'allow-scripts allow-popups');
+  // สร้างหน้า HTML แสดงผล PDF ด้วย PDF.js โดยส่ง URL แบบ JSON ที่ escape อักขระอันตรายแล้ว และประกอบปุ่มลิงก์ผ่าน DOM API
+  const safeJsonUrl = JSON.stringify(s)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
   iframeEl.srcdoc = '<!doctype html><html lang="th"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<style>' +
@@ -625,17 +645,25 @@ function ftShowPdf(iframeEl, url) {
     '<script>' +
       '(async function(){' +
         'var st=document.getElementById("state"),pg=document.getElementById("pages");' +
+        'var pdfUrl=' + safeJsonUrl + ';' +
         'function showFallback(){' +
           'st.innerHTML=\'<div class="card">\'+' +
             '\'<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#2563eb" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>\'+' +
             '\'<div style="margin-top:10px;font-weight:600;font-size:15px">ไม่สามารถแสดงตัวอย่างในกรอบนี้ได้</div>\'+' +
             '\'<div style="margin-top:6px;font-size:13px;color:#64748b">กดปุ่มด้านล่างเพื่อเปิดดูหรือบันทึกไฟล์ PDF</div>\'+' +
-            '\'<a class="btn" href="' + safeHref + '" target="_blank" rel="noopener">เปิดดูเอกสาร PDF</a></div>\';' +
+            '\'</div>\';' +
+          'var card=st.querySelector(".card");' +
+          'if(card){' +
+            'var a=document.createElement("a");' +
+            'a.className="btn";a.href=pdfUrl;a.target="_blank";a.rel="noopener noreferrer";' +
+            'a.textContent="เปิดดูเอกสาร PDF";' +
+            'card.appendChild(a);' +
+          '}' +
         '}' +
         'try{' +
           'if(!window.pdfjsLib)throw new Error("no pdfjs");' +
           'var workerCdn="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js";' +
-          'var opts={url:' + safeJsonUrl + ',cMapUrl:"https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/",cMapPacked:true};' +
+          'var opts={url:pdfUrl,cMapUrl:"https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/cmaps/",cMapPacked:true};' +
           'var pdf;' +
           'try{' +
             'var wb=new Blob(["importScripts("+JSON.stringify(workerCdn)+");"],{type:"text/javascript"});' +
@@ -659,8 +687,11 @@ function ftShowPdf(iframeEl, url) {
 
 // เปิดลิงก์ภายนอกให้ใช้งานได้ในแอป LINE (in-app browser ของ LINE มักบล็อกการเปิดไฟล์ PDF แท็บใหม่)
 function ftOpenExternalLink(e, url) {
-  const s = String(url || '').trim();
-  if (!/^https?:\/\//i.test(s)) return;
+  const s = ftSafeHttpUrl(url);
+  if (!s) {
+    if (e && e.preventDefault) e.preventDefault();
+    return;
+  }
   if (typeof liff !== 'undefined' && liff.isInClient && liff.isInClient()) {
     if (e && e.preventDefault) e.preventDefault();
     liff.openWindow({ url: s, external: true });

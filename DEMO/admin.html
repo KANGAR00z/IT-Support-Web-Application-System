@@ -1038,11 +1038,11 @@
       <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b" style="border-color:var(--line)">
         <div class="font-semibold text-slate-900 flex items-center gap-2 min-w-0"><span data-icon="file-text" data-icon-class="w-5 h-5 text-brand-600"></span> <span id="pdfTitle" class="truncate">บันทึกข้อความ</span></div>
         <div class="flex items-center gap-1 shrink-0">
-          <a id="pdfOpen" target="_blank" class="text-sm font-medium text-brand-600 hover:underline px-2.5 py-2 inline-flex items-center gap-1">เปิดแท็บใหม่<span data-icon="external-link" data-icon-class="w-3.5 h-3.5"></span></a>
+          <a id="pdfOpen" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-brand-600 hover:underline px-2.5 py-2 inline-flex items-center gap-1">เปิดแท็บใหม่<span data-icon="external-link" data-icon-class="w-3.5 h-3.5"></span></a>
           <button id="pdfClose" aria-label="ปิด" class="text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl leading-none w-10 h-10 flex items-center justify-center transition-colors"><span data-icon="x" data-icon-class="w-5 h-5"></span></button>
         </div>
       </div>
-      <iframe id="pdfFrame" class="flex-1 w-full bg-slate-100" src=""></iframe>
+      <iframe id="pdfFrame" sandbox="allow-scripts allow-popups" class="flex-1 w-full bg-slate-100" src=""></iframe>
     </div>
   </div>
 

@@ -612,6 +612,52 @@ if (window.TARGET === 'worker') {
   // ยืนยันว่าตั๋วใหม่หลังล้างระบบต้องเริ่มที่ TK-1
   const afterPurgeTicket = await api('createTicket', base, 'Ustaff006');
   ok('first ticket after purge all resets to TK-1', afterPurgeTicket.status === 'success' && afterPurgeTicket.ticketId === 1);
+
+  // --- Security Hardening ---
+  // 1) createTicket ต้องปฏิเสธ docPdfUrl ที่ไม่ใช่ลิงก์ PDF จากถัง Supabase ของระบบเรา
+  for (const [label, badUrl] of [
+    ['javascript scheme', 'javascript:alert(1)'],
+    ['foreign domain', 'https://evil.example/storage/v1/object/public/fast-ticket-files/pdfs/memo_TK-1_x.pdf'],
+    ['non-pdfs folder', 'https://test-proj.supabase.co/storage/v1/object/public/fast-ticket-files/images/img_1.jpg'],
+    ['dotdot filename', 'https://test-proj.supabase.co/storage/v1/object/public/fast-ticket-files/pdfs/..'],
+    ['query injection', 'https://test-proj.supabase.co/storage/v1/object/public/fast-ticket-files/pdfs/memo_1.pdf?x=1'],
+  ]) {
+    const rBadPdf = await api('createTicket', Object.assign({}, base, { docPdfUrl: badUrl }), 'Ustaff006');
+    ok('createTicket rejects bad docPdfUrl (' + label + ')', rBadPdf.status === 'error' && /ลิงก์เอกสาร PDF ไม่ถูกต้อง/.test(rBadPdf.message));
+  }
+
+  // 2) คำสั่งเสี่ยงสูงบน GAS ต้องอ่านสิทธิ์สดจาก DB เสมอ (แม้แคชบทบาทถูกปลอม/ค้างเป็น Admin)
+  for (const act of ['purgeAllTickets', 'permanentDeleteTrashItem', 'purgeExpiredTrash']) {
+    window.__cache['role_Ustaff008'] = 'Admin';
+    const payload = act === 'purgeAllTickets'
+      ? { scope: 'all', confirmText: 'ล้างตั๋วทั้งหมด' }
+      : act === 'permanentDeleteTrashItem'
+        ? { type: 'ticket', id: 1 }
+        : { all: true };
+    const rStale = await api(act, payload, 'Ustaff008');
+    ok(act + ' bypasses stale role cache and rejects Staff',
+      rStale.status === 'error' && /ไม่มีสิทธิ์/.test(rStale.message) && window.__cache['role_Ustaff008'] === 'Staff');
+  }
+
+  // 3) จำกัดความถี่ (Rate Limit) ต่อผู้ใช้: generateDocument 20 ครั้ง/10 นาที และ createTicket 15 ครั้ง/10 นาที
+  let genOkCount = 0;
+  for (let i = 0; i < 20; i++) {
+    const rg = await api('generateDocument', { name: 'ผู้ใช้ทดสอบโควตา', problem_type: 'เครือข่าย' }, 'Urate001');
+    if (rg.status === 'success') genOkCount++;
+  }
+  const genLimited = await api('generateDocument', { name: 'ผู้ใช้ทดสอบโควตา', problem_type: 'เครือข่าย' }, 'Urate001');
+  const genOtherUser = await api('generateDocument', { name: 'อีกคน', problem_type: 'เครือข่าย' }, 'Ustaff007');
+  ok('generateDocument rate limit blocks 21st call per user without affecting others',
+    genOkCount === 20 && genLimited.status === 'error' && /บ่อยเกินไป/.test(genLimited.message) && genOtherUser.status === 'success');
+
+  let createOkCount = 0;
+  for (let i = 0; i < 15; i++) {
+    const rc = await api('createTicket', base, 'Urate002');
+    if (rc.status === 'success') createOkCount++;
+  }
+  const createLimited = await api('createTicket', base, 'Urate002');
+  ok('createTicket rate limit blocks 16th call per user',
+    createOkCount === 15 && createLimited.status === 'error' && /บ่อยเกินไป/.test(createLimited.message));
 }
 
 window.__testResult = { passes, fails };

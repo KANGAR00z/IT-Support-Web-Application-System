@@ -379,7 +379,7 @@
         <div class="w-9 h-9 border-4 border-brand-600 border-t-transparent rounded-full animate-spin mb-3"></div>
         <p class="text-slate-600 text-sm font-medium">กำลังแสดงตัวอย่างเอกสาร...</p>
       </div>
-      <iframe id="pdfIframe" class="w-full h-full md:rounded-xl bg-white shadow-sm" src="" onload="document.getElementById('pdfLoading').classList.add('hidden')"></iframe>
+      <iframe id="pdfIframe" sandbox="allow-scripts allow-popups" class="w-full h-full md:rounded-xl bg-white shadow-sm" src="" onload="document.getElementById('pdfLoading').classList.add('hidden')"></iframe>
     </div>
 
     <div class="bg-white border-t px-4 pt-3.5 shrink-0 shadow-[0_-4px_20px_rgba(15,23,42,0.06)] safe-b" style="border-color:var(--ft-line)">
@@ -439,9 +439,12 @@
     let lineDisplayName = "";           // ชื่อ LINE ปัจจุบัน (ใช้ตรวจว่าห้ามกรอกชื่อจริงซ้ำ)
 
     // ---------- Debug console ----------
+    // แสดงข้อความดีบักด้วย textContent เสมอเพื่อป้องกันการแทรกแท็ก HTML/สคริปต์
     function logDebug(msg) {
       const consoleDiv = $('debugConsole');
-      consoleDiv.innerHTML += `<div>> ${msg}</div>`;
+      const line = document.createElement('div');
+      line.textContent = '> ' + String(msg == null ? '' : msg);
+      consoleDiv.appendChild(line);
       consoleDiv.scrollTop = consoleDiv.scrollHeight;
     }
 

@@ -181,11 +181,11 @@
       <div class="flex items-center justify-between gap-2 px-3 sm:px-4 py-3 border-b" style="border-color:var(--ft-line)">
         <div class="font-semibold text-slate-900 flex items-center gap-2 min-w-0"><span data-icon="file-text" data-icon-class="w-5 h-5 text-brand-600"></span> <span id="pdfTitle" class="truncate">เอกสาร</span></div>
         <div class="flex items-center gap-1 shrink-0">
-          <a id="pdfOpen" target="_blank" class="text-sm font-medium text-brand-600 hover:underline px-2.5 py-2 inline-flex items-center gap-1">เปิดแท็บใหม่<span data-icon="external-link" data-icon-class="w-3.5 h-3.5"></span></a>
+          <a id="pdfOpen" target="_blank" rel="noopener noreferrer" class="text-sm font-medium text-brand-600 hover:underline px-2.5 py-2 inline-flex items-center gap-1">เปิดแท็บใหม่<span data-icon="external-link" data-icon-class="w-3.5 h-3.5"></span></a>
           <button id="pdfClose" class="text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-xl leading-none w-10 h-10 flex items-center justify-center transition-colors" aria-label="ปิด"><span data-icon="x" data-icon-class="w-5 h-5"></span></button>
         </div>
       </div>
-      <iframe id="pdfFrame" class="flex-1 w-full bg-slate-100" src=""></iframe>
+      <iframe id="pdfFrame" sandbox="allow-scripts allow-popups" class="flex-1 w-full bg-slate-100" src=""></iframe>
     </div>
   </div>
 
@@ -338,7 +338,8 @@
 
         let detailHtml = '';
         if (isExpanded) {
-          const thumb = ftDriveThumb(t.imageUrl, 600);
+          const safeImgUrl = ftSafeHttpUrl(t.imageUrl);
+          const thumb = ftDriveThumb(safeImgUrl, 600);
           detailHtml = `
             <div id="tk-detail-${t.id}" class="px-4 pb-4 space-y-3 border-t border-slate-100 pt-3.5">
               <div class="rounded-xl bg-slate-50/80 border border-slate-200/70 px-3.5 py-2 divide-y divide-slate-200/60">
@@ -354,8 +355,8 @@
                   <div class="text-xs font-semibold text-emerald-800 flex items-center gap-1.5 mb-1">${icon('circle-check', 'w-4 h-4 text-emerald-600')}วิธีแก้ไขโดยเจ้าหน้าที่ IT</div>
                   <div class="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">${escapeHtml(t.resolution)}</div>
                 </div>` : ''}
-              ${thumb ? `
-                <a href="${escapeHtml(t.imageUrl)}" target="_blank" rel="noopener" class="block space-y-1.5">
+              ${thumb && safeImgUrl ? `
+                <a href="${escapeHtml(safeImgUrl)}" target="_blank" rel="noopener noreferrer" class="block space-y-1.5">
                   <img src="${escapeHtml(thumb)}" alt="รูปที่แนบตอนแจ้ง" loading="lazy" onerror="this.remove()" class="w-full max-h-56 object-cover rounded-xl border border-slate-200 bg-slate-100">
                   <span class="inline-flex items-center gap-1.5 text-sm font-medium text-brand-700">${icon('camera', 'w-4 h-4')}รูปที่แนบตอนแจ้ง · เปิดดูขนาดเต็ม${icon('external-link', 'w-3.5 h-3.5')}</span>
                 </a>` : ''}
@@ -408,10 +409,12 @@
     $('filterClear').addEventListener('click', () => { statusFilter = 0; renderTickets(); });
 
     function openPdf(t) {
-      if (!t.pdfUrl) return;
+      if (!t || !t.pdfUrl) return;
+      const safeUrl = ftSafeHttpUrl(t.pdfUrl);
+      if (!safeUrl) { ftToast('ลิงก์เอกสารไม่ถูกต้องหรือไม่ปลอดภัย', 'error'); return; }
       $('pdfTitle').innerText = t.code;
-      ftShowPdf($('pdfFrame'), t.pdfUrl);
-      $('pdfOpen').href = t.pdfUrl;
+      ftShowPdf($('pdfFrame'), safeUrl);
+      $('pdfOpen').href = safeUrl;
       $('pdfModal').classList.remove('hidden');
     }
     function closePdf() { $('pdfModal').classList.add('hidden'); ftClearPdf($('pdfFrame')); }
