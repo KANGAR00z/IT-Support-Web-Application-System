@@ -31,6 +31,9 @@ const PURGE_CONFIRM_TEXT = 'ล้างตั๋วทั้งหมด';
 // จำนวนวันที่เก็บรายการที่ลบลงถังขยะ (Soft Delete) ก่อนหมดอายุและลบถาวรได้
 const TRASH_RETENTION_DAYS = 30;
 
+// จำนวนวันที่เก็บไฟล์สำรองฐานข้อมูลรายวันใน Google Drive ส่วนตัว ก่อนลบไฟล์เก่าเกินกำหนด
+const BACKUP_RETENTION_DAYS = 30;
+
 // ขอบเขตการล้างข้อมูลในหน้าตั้งค่า Admin — แยกล้างเฉพาะรายการตั๋ว / เฉพาะประวัติการซ่อม / ทั้งหมด
 const PURGE_SCOPES = {
   tickets: { label: 'รายการตั๋ว', confirmText: 'ล้างรายการตั๋ว' },

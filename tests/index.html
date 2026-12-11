@@ -161,12 +161,14 @@ window.ScriptApp = {
   deleteTrigger: () => {},
   newTrigger: () => ({ timeBased: () => ({ everyDays: () => ({ atHour: () => ({ create: () => {} }) }) }) }),
 };
+window.__backupFolderId = null;
 window.PropertiesService = {
   getScriptProperties: () => ({
     getProperty: (k) => {
       if (k === 'SUPABASE_URL') return TEST_SUPABASE_URL;
       if (k === 'SUPABASE_SERVICE_ROLE_KEY') return TEST_SUPABASE_KEY;
       if (k === 'LIFF_CHANNEL_ID') return 'CH';
+      if (k === 'BACKUP_DRIVE_FOLDER_ID') return window.__backupFolderId || null;
       return null;
     },
   }),
@@ -174,20 +176,40 @@ window.PropertiesService = {
 window.__sub = 'Uadmin';   // who is calling (set by tests)
 // จำลอง Supabase Storage ไว้ในหน่วยความจำ (รองรับอัปโหลด, ลบรายไฟล์, ลิสต์โฟลเดอร์ และลบเป็นชุด)
 window.__storage = {};
-// จำลอง Google Drive เดิมเฉพาะสำหรับคำสั่งล้างไฟล์เก่า (purgeDriveFiles_)
+// จำลอง Google Drive เดิมเฉพาะสำหรับคำสั่งล้างไฟล์เก่า (purgeDriveFiles_) และโฟลเดอร์สำรองข้อมูล
 window.__driveFolderFiles = {
   '1wQSNqJ0QHgm9hKaVf4sm0_fIXprEpSsc': []
 };
 window.__driveFilesById = {};
+let driveSeq = 0;
 window.DriveApp = {
   getFolderById: (fid) => {
-    const list = (window.__driveFolderFiles[fid] || []).slice();
-    let idx = 0;
+    if (!window.__driveFolderFiles[fid]) window.__driveFolderFiles[fid] = [];
     return {
-      getFiles: () => ({
-        hasNext: () => idx < list.length,
-        next: () => list[idx++]
-      })
+      getFiles: () => {
+        const list = window.__driveFolderFiles[fid].slice();
+        let idx = 0;
+        return {
+          hasNext: () => idx < list.length,
+          next: () => list[idx++]
+        };
+      },
+      createFile: (blob) => {
+        const id = 'drv-file-' + (++driveSeq);
+        const createdAt = new Date();
+        const f = {
+          _trashed: false,
+          getId: () => id,
+          getName: () => (blob && typeof blob.getName === 'function' ? blob.getName() : 'backup.json.gz'),
+          getDateCreated: () => createdAt,
+          getBlob: () => blob,
+          isTrashed: function () { return this._trashed; },
+          setTrashed: function (v) { this._trashed = !!v; },
+        };
+        window.__driveFolderFiles[fid].push(f);
+        window.__driveFilesById[id] = f;
+        return f;
+      }
     };
   },
   getFileById: (id) => {
@@ -261,8 +283,10 @@ window.Utilities = {
   base64Decode: (s) => Array.from(atob(s), c => c.charCodeAt(0)),
   // สร้าง UUID ที่คงที่ในทุกรอบ replay ของคำขอเดียวกัน เพื่อไม่ให้พารามิเตอร์ INSERT เปลี่ยนไปมาระหว่างรัน
   getUuid: () => '00000000-0000-4000-8000-' + String(callSeq * 100 + (++uuidSeq)).padStart(12, '0'),
+  formatDate: (d) => (d instanceof Date ? d : new Date()).toISOString().slice(0, 16).replace('T', '_').replace(':', ''),
   newBlob: (d) => { const bytes = typeof d === 'string' ? Array.from(enc.encode(d)) : d;
-    return { getBytes: () => bytes, getDataAsString: () => new TextDecoder().decode(new Uint8Array(bytes)) }; },
+    return { _name: '', getBytes: () => bytes, getDataAsString: () => new TextDecoder().decode(new Uint8Array(bytes)),
+      getName: function () { return this._name; }, setName: function (n) { this._name = n || ''; return this; } }; },
   gzip: (b) => b, ungzip: (b) => b,
 };
 // generateDocument: render the template as JSON of its data (window.__memo = what Template.html would print)
@@ -272,7 +296,7 @@ window.HtmlService = { createTemplateFromFile: () => {
   return t;
 } };
 { const nb = window.Utilities.newBlob;
-  window.Utilities.newBlob = (d, mime, name) => { const b = nb(d); b.getAs = () => b; b.setName = () => b; return b; }; }
+  window.Utilities.newBlob = (d, mime, name) => { const b = nb(d); b._name = name || ''; b.getAs = () => b; return b; }; }
 window.ContentService = { createTextOutput: (s) => ({ setMimeType() { return JSON.parse(s); } }), MimeType: { JSON: 1, TEXT: 2 } };
 
 // ---------- load the backend ----------
@@ -288,14 +312,14 @@ if (window.TARGET === 'gas') {
   document.head.appendChild(el);
 }
 
-// one HTTP request -> doPost, rerunning until every query it needs has a result
-window.gasCall = async (bodyText) => {
+// เรียกฟังก์ชัน GAS ใดๆ พร้อม PGlite query replay loop (ใช้ได้ทั้ง doPost และ trigger functions)
+window.gasRunFn = async (fn) => {
   results.clear();
   callSeq++;
   for (let round = 0; round < 60; round++) {
     uuidSeq = 0;
     need = null;
-    const out = doPost({ postData: { contents: bodyText } });
+    const out = fn();
     if (!need) return out;
     try {
       const r = await db.query(toPg(need.sql), need.p, { parsers: RAW });
@@ -308,6 +332,7 @@ window.gasCall = async (bodyText) => {
   }
   throw new Error('too many rounds');
 };
+window.gasCall = async (bodyText) => window.gasRunFn(() => doPost({ postData: { contents: bodyText } }));
 window.api = async (action, data, sub) => window.gasCall(JSON.stringify({ action, idToken: sub || window.__sub, data: data || {} }));
 if (window.TARGET === 'worker') {
   // PGlite ห่อเป็นรูปแบบเดียวกับ worker/src/db.js (q / tx) · token จำลอง: idToken = LINE userId (เหมือน UrlFetchApp ข้างบน)

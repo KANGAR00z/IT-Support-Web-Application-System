@@ -795,3 +795,55 @@ function installTrashAutoPurgeTrigger() {
     Logger.log('ติดตั้ง Trigger ล้างถังขยะหมดอายุอัตโนมัติ (purgeExpiredTrashAuto) ทุกวันเวลา 03:00 น. เรียบร้อยแล้ว');
   }
 }
+
+// ฟังก์ชันสำรองข้อมูลฐานข้อมูลทั้งหมดเป็น JSON บีบอัด (.json.gz) ลงโฟลเดอร์ Google Drive ส่วนตัวทุกวัน
+// ช่วยเก็บสำเนาปลอดภัยแยกจาก GitHub สาธารณะ และช่วยให้ฐานข้อมูล Supabase มีการเรียกใช้งานสม่ำเสมอ (Keep-Alive)
+function backupDatabaseAuto() {
+  try {
+    const dbRes = withConn_(function (conn) {
+      return ok_({ snapshot: exportAllTables_(conn) });
+    });
+    if (!dbRes || dbRes.status === 'error') {
+      const errOut = dbRes || fail_('อ่านข้อมูลสำหรับสำรองไม่สำเร็จ');
+      if (typeof Logger !== 'undefined' && Logger.log) Logger.log(JSON.stringify(errOut, null, 2));
+      return errOut;
+    }
+    let driveRes;
+    try {
+      driveRes = saveDatabaseBackupToDrive_(dbRes.snapshot);
+    } catch (e) {
+      logInternalError_('backupDatabaseAuto.drive', e);
+      const errOut = fail_(e && e.message ? e.message : 'บันทึกไฟล์สำรองลง Google Drive ไม่สำเร็จ');
+      if (typeof Logger !== 'undefined' && Logger.log) Logger.log(JSON.stringify(errOut, null, 2));
+      return errOut;
+    }
+    const out = ok_({
+      message: 'สำรองฐานข้อมูลลง Google Drive เรียบร้อยแล้ว: ' + driveRes.fileName,
+      fileName: driveRes.fileName,
+      fileId: driveRes.fileId,
+      pruned: driveRes.pruned,
+      counts: dbRes.snapshot.counts
+    });
+    if (typeof Logger !== 'undefined' && Logger.log) Logger.log(JSON.stringify(out, null, 2));
+    return out;
+  } finally {
+    closeRequestConn_();
+  }
+}
+
+// ติดตั้ง Trigger ให้ backupDatabaseAuto ทำงานอัตโนมัติทุกวันเวลา ~02:00 น. (ก่อนเวลาล้างถังขยะ 03:00 น.)
+function installDatabaseBackupTrigger() {
+  ScriptApp.getProjectTriggers().forEach(function (t) {
+    if (t.getHandlerFunction() === 'backupDatabaseAuto') {
+      ScriptApp.deleteTrigger(t);
+    }
+  });
+  ScriptApp.newTrigger('backupDatabaseAuto')
+    .timeBased()
+    .everyDays(1)
+    .atHour(2)
+    .create();
+  if (typeof Logger !== 'undefined' && Logger.log) {
+    Logger.log('ติดตั้ง Trigger สำรองฐานข้อมูลอัตโนมัติ (backupDatabaseAuto) ทุกวันเวลา 02:00 น. เรียบร้อยแล้ว');
+  }
+}

@@ -572,3 +572,50 @@ function bumpRateLimit_(bucket, userId, windowSec) {
     cache_().put(key, String(n + 1), windowSec + 5);
   } catch (e) { /* ไม่ให้แคชขัดขวางการใช้งานหลัก */ }
 }
+
+// -----------------------------------------------------------------------------
+// สำรองฐานข้อมูลเป็น JSON บีบอัด (.json.gz) ลงโฟลเดอร์ Google Drive ส่วนตัว และลบไฟล์เกิน 30 วัน
+// ต้องตั้ง Script Property "BACKUP_DRIVE_FOLDER_ID" เป็น ID ของโฟลเดอร์ที่จำกัดสิทธิ์เฉพาะผู้ดูแล
+// -----------------------------------------------------------------------------
+function saveDatabaseBackupToDrive_(snapshot) {
+  const folderId = PropertiesService.getScriptProperties().getProperty('BACKUP_DRIVE_FOLDER_ID');
+  if (!folderId) {
+    throw new Error('ยังไม่ได้ตั้งค่า Script Property: BACKUP_DRIVE_FOLDER_ID (โฟลเดอร์ Google Drive ส่วนตัวสำหรับเก็บไฟล์สำรอง)');
+  }
+  if (typeof DriveApp === 'undefined') {
+    throw new Error('ไม่ได้เปิดสิทธิ์เข้าถึง Google Drive (DriveApp)');
+  }
+  const folder = DriveApp.getFolderById(folderId);
+  const now = new Date();
+  const stamp = typeof Utilities.formatDate === 'function'
+    ? Utilities.formatDate(now, 'Asia/Bangkok', 'yyyy-MM-dd_HHmm')
+    : now.toISOString().slice(0, 16).replace('T', '_').replace(':', '');
+  const jsonName = 'fast-ticket-backup-' + stamp + '.json';
+  const gzName = jsonName + '.gz';
+  const jsonBlob = Utilities.newBlob(JSON.stringify(snapshot), 'application/json', jsonName);
+  const gzBlob = Utilities.gzip(jsonBlob);
+  if (gzBlob && typeof gzBlob.setName === 'function') gzBlob.setName(gzName);
+  const created = folder.createFile(gzBlob);
+
+  // เก็บไฟล์สำรองย้อนหลังตาม BACKUP_RETENTION_DAYS (30 วัน) เพื่อคุมพื้นที่ใช้งานบน Drive
+  const cutoff = Date.now() - BACKUP_RETENTION_DAYS * 864e5;
+  let pruned = 0;
+  const files = folder.getFiles();
+  while (files.hasNext()) {
+    const f = files.next();
+    if (!f) continue;
+    const name = typeof f.getName === 'function' ? String(f.getName() || '') : '';
+    const isBackup = name.indexOf('fast-ticket-backup-') === 0;
+    const trashed = typeof f.isTrashed === 'function' && f.isTrashed();
+    const createdAt = typeof f.getDateCreated === 'function' ? f.getDateCreated() : null;
+    if (isBackup && !trashed && createdAt && createdAt.getTime() < cutoff) {
+      f.setTrashed(true);
+      pruned++;
+    }
+  }
+  return {
+    fileName: gzName,
+    fileId: created && typeof created.getId === 'function' ? created.getId() : '',
+    pruned: pruned
+  };
+}

@@ -658,6 +658,53 @@ if (window.TARGET === 'worker') {
   const createLimited = await api('createTicket', base, 'Urate002');
   ok('createTicket rate limit blocks 16th call per user',
     createOkCount === 15 && createLimited.status === 'error' && /บ่อยเกินไป/.test(createLimited.message));
+
+  // --- Automated Backup (GAS Trigger) ---
+  // 1) ต้องปฏิเสธหากยังไม่ได้ตั้ง Script Property BACKUP_DRIVE_FOLDER_ID
+  window.__backupFolderId = null;
+  const bakMissing = await window.gasRunFn(() => backupDatabaseAuto());
+  ok('backupDatabaseAuto requires BACKUP_DRIVE_FOLDER_ID',
+    bakMissing.status === 'error' && /BACKUP_DRIVE_FOLDER_ID/.test(bakMissing.message));
+
+  // 2) สำรองทั้ง 7 ตารางลง Drive, ลบไฟล์สำรองเกิน 30 วัน, คงไฟล์สำรองที่ยังไม่หมดอายุและไฟล์ใหม่ไว้
+  const backupFolder = 'backup-folder-1';
+  const oldBackup = {
+    _trashed: false,
+    getId: () => 'bak-old-35d',
+    getName: () => 'fast-ticket-backup-old.json.gz',
+    getDateCreated: () => new Date(Date.now() - 35 * DAY),
+    isTrashed() { return this._trashed; },
+    setTrashed(v) { this._trashed = !!v; },
+  };
+  const recentBackup = {
+    _trashed: false,
+    getId: () => 'bak-fresh-5d',
+    getName: () => 'fast-ticket-backup-recent.json.gz',
+    getDateCreated: () => new Date(Date.now() - 5 * DAY),
+    isTrashed() { return this._trashed; },
+    setTrashed(v) { this._trashed = !!v; },
+  };
+  window.__driveFolderFiles[backupFolder] = [oldBackup, recentBackup];
+  window.__backupFolderId = backupFolder;
+
+  const bakOk = await window.gasRunFn(() => backupDatabaseAuto());
+  const folderFiles = window.__driveFolderFiles[backupFolder] || [];
+  const newestFile = folderFiles.find(f => f !== oldBackup && f !== recentBackup);
+  const parsedSnap = newestFile ? JSON.parse(newestFile.getBlob().getDataAsString()) : null;
+  const expectedTables = ['EXCISE_OFFICE', 'BRANCH', 'DEPARTMENT', 'ISSUE_CATEGORY', 'USER', 'TICKET', 'REPAIR_HISTORY'];
+  const dbUserCount = Number((await window.db.query('SELECT COUNT(*)::int AS n FROM "USER"')).rows[0].n);
+  eq('backupDatabaseAuto status & pruned', [bakOk.status, bakOk.pruned, oldBackup.isTrashed(), recentBackup.isTrashed()], ['success', 1, true, false]);
+  ok('backupDatabaseAuto file created & valid snapshot',
+    /^fast-ticket-backup-.*\.json\.gz$/.test(bakOk.fileName || '') &&
+    newestFile && newestFile.isTrashed() === false &&
+    parsedSnap && expectedTables.every(tbl => Array.isArray(parsedSnap.tables[tbl])) &&
+    parsedSnap.tables.USER.length === dbUserCount &&
+    parsedSnap.tables.USER.length >= S.users.length);
+
+  let trigErr = null;
+  try { installDatabaseBackupTrigger(); } catch (e) { trigErr = e; }
+  ok('installDatabaseBackupTrigger registers without error', trigErr === null);
+  window.__backupFolderId = null;
 }
 
 window.__testResult = { passes, fails };

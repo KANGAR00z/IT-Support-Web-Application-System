@@ -1047,3 +1047,37 @@ function purgeAllTicketsAndHistory_(conn, scope) {
   }
   return { ticketsDeleted: ticketsDeleted, historyDeleted: historyDeleted };
 }
+
+/* ---------------------------------------------------------------------------
+   BACKUP (ส่งออกข้อมูลทุกตารางเป็น JSON สำหรับสำรองลง Google Drive รายวัน)
+   --------------------------------------------------------------------------- */
+
+// ส่งออกข้อมูลทั้ง 7 ตารางตามลำดับคีย์หลัก (อ่านอย่างเดียว ไม่แก้ไขข้อมูล)
+function exportAllTables_(conn) {
+  const specs = [
+    ['EXCISE_OFFICE', 'Office_ID'],
+    ['BRANCH', 'Branch_ID'],
+    ['DEPARTMENT', 'Dept_ID'],
+    ['ISSUE_CATEGORY', 'Category_ID'],
+    ['USER', 'LINE_User_ID'],
+    ['TICKET', 'Ticket_ID'],
+    ['REPAIR_HISTORY', 'History_ID']
+  ];
+  const tables = {};
+  const counts = {};
+  specs.forEach(function (spec) {
+    const table = spec[0];
+    const pk = spec[1];
+    const sql = 'SELECT COALESCE(json_agg(t), \'[]\'::json)::text AS data FROM (SELECT * FROM "' + table + '" ORDER BY "' + pk + '") t';
+    const rs = conn.prepareStatement(sql).executeQuery();
+    const rows = rs.next() ? JSON.parse(rs.getString('data') || '[]') : [];
+    tables[table] = rows;
+    counts[table] = rows.length;
+  });
+  return {
+    exportedAt: new Date().toISOString(),
+    apiVersion: API_VERSION,
+    counts: counts,
+    tables: tables
+  };
+}
